@@ -744,12 +744,29 @@ def setup(bot: commands.Bot):
         role: discord.Role
     ):
 
+        if i.guild is None or i.guild.me is None:
+            return await i.response.send_message(
+                "❌ This command can only be used inside a server.",
+                ephemeral=True
+            )
+
         if (
             role.is_default()
+            or role.managed
             or role >= i.guild.me.top_role
         ):
             return await i.response.send_message(
                 "❌ I cannot manage that role because of role hierarchy.",
+                ephemeral=True
+            )
+
+        # Server owner may manage roles below the bot. Everyone else must
+        # outrank both the role being changed and the member receiving it.
+        if i.user.id != i.guild.owner_id and (
+            role >= i.user.top_role or member.top_role >= i.user.top_role
+        ):
+            return await i.response.send_message(
+                "❌ You can only manage roles and members below your highest role.",
                 ephemeral=True
             )
 
@@ -1616,12 +1633,25 @@ def setup(bot: commands.Bot):
                 "❌ Use `,role add @user @role` or `,role remove @user @role`."
             )
 
+        if ctx.guild is None or ctx.guild.me is None:
+            return await ctx.send("❌ This command can only be used inside a server.")
+
         if (
             role.is_default()
+            or role.managed
             or role >= ctx.guild.me.top_role
         ):
             return await ctx.send(
                 "❌ I cannot manage that role because of role hierarchy."
+            )
+
+        # Server owner may manage roles below the bot. Everyone else must
+        # outrank both the role being changed and the member receiving it.
+        if ctx.author.id != ctx.guild.owner_id and (
+            role >= ctx.author.top_role or member.top_role >= ctx.author.top_role
+        ):
+            return await ctx.send(
+                "❌ You can only manage roles and members below your highest role."
             )
 
         if action == "add":
