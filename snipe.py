@@ -816,6 +816,9 @@ class TicketSystem(commands.Cog):
                     if not str(guild_id).isdigit():
                         continue
                     ensure_guild(data, int(guild_id))
+                    # Persist migrations before constructing views, because their
+                    # select menus read category options from tickets.json.
+                    save_data(data)
                     changed = True
                     guild = self.bot.get_guild(int(guild_id))
                     guild_data = data[guild_id]
