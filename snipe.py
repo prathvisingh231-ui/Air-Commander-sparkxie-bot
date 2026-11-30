@@ -622,9 +622,8 @@ class TicketCategorySelect(discord.ui.Select):
 
                 guild_data = ensure_guild(data, guild_id)
                 panel_data = guild_data.get("panels", {}).get(panel_key, {})
-                options = build_category_options(
-                    {"categories": panel_data.get("categories") or guild_data.get("categories", {})}
-                )
+                panel_categories = guild_data.get("categories", {}) if panel_key == "default" else panel_data.get("categories", {})
+                options = build_category_options({"categories": panel_categories})
 
         except Exception as e:
             print(
@@ -678,6 +677,88 @@ class TicketCategorySelect(discord.ui.Select):
 # ============================================================
 # MAIN TICKET COG
 # ============================================================
+
+class PanelCategoryManagerView(discord.ui.View):
+    """Ephemeral panel-specific category manager. Selecting an option deletes only that panel's category."""
+
+    def __init__(self, cog, guild_id, panel_key, categories):
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.guild_id = guild_id
+        self.panel_key = panel_key
+        options = []
+        for category_key, category in list(categories.items())[:25]:
+            label = str(category.get("name", category_key))[:100]
+            options.append(discord.SelectOption(
+                label=label,
+                description=f"Delete from this panel only; key: {category_key}"[:100],
+                value=category_key,
+                emoji=(category.get("emoji") or "🎫")[:32]
+            ))
+        if options:
+            self.add_item(PanelCategoryDeleteSelect(self, options))
+
+    async def make_embed(self):
+        data = load_data()
+        gd = ensure_guild(data, self.guild_id)
+        panel = gd.get("panels", {}).get(self.panel_key, {})
+        categories = gd.get("categories", {}) if self.panel_key == "default" else panel.get("categories", {})
+        lines = [f"• **{item.get('name', key)}** — {key}" for key, item in categories.items()]
+        embed = discord.Embed(
+            title=f"🗂️ {panel.get('name', 'Support')} — Panel Categories",
+            description="Select a category from the menu to delete it from this panel only.\n\n" +
+                ("\n".join(lines) if lines else "No categories configured for this panel."),
+            color=0x5865F2
+        )
+        embed.set_footer(text="This does not delete categories from other named panels.")
+        return embed
+
+class PanelCategoryDeleteSelect(discord.ui.Select):
+    def __init__(self, manager, options):
+        self.manager = manager
+        super().__init__(
+            placeholder="Select a category to DELETE from this panel...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id=f"aircommander:panel_category_delete:{manager.guild_id}:{manager.panel_key}"
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        manager = self.manager
+        if not interaction.guild or interaction.guild.id != manager.guild_id:
+            return await interaction.response.send_message("This panel manager belongs to another server.", ephemeral=True)
+
+        category_key = self.values[0]
+        data = load_data()
+        gd = ensure_guild(data, manager.guild_id)
+        panel = gd.get("panels", {}).get(manager.panel_key)
+        if manager.panel_key == "default":
+            categories = gd.get("categories", {})
+        elif panel is not None:
+            categories = panel.setdefault("categories", {})
+        else:
+            return await interaction.response.send_message("Panel not found.", ephemeral=True)
+
+        removed = categories.pop(category_key, None)
+        if removed is None:
+            return await interaction.response.send_message("That category is already gone. Run panel config again.", ephemeral=True)
+
+        save_data(data)
+        if manager.panel_key == "default":
+            gd["panels"]["default"]["categories"] = gd["categories"]
+            save_data(data)
+        await manager.cog.refresh_panel(interaction.guild, manager.panel_key)
+        fresh_data = load_data()
+        fresh_gd = ensure_guild(fresh_data, manager.guild_id)
+        fresh_panel = fresh_gd.get("panels", {}).get(manager.panel_key, {})
+        fresh_categories = fresh_gd.get("categories", {}) if manager.panel_key == "default" else fresh_panel.get("categories", {})
+        new_view = PanelCategoryManagerView(manager.cog, manager.guild_id, manager.panel_key, fresh_categories)
+        await interaction.response.edit_message(
+            content=f"Deleted {removed.get('name', category_key)} from panel {fresh_panel.get('name', manager.panel_key)}.",
+            embed=await new_view.make_embed(),
+            view=new_view if fresh_categories else None
+        )
 
 class TicketSystem(commands.Cog):
 
@@ -897,7 +978,7 @@ class TicketSystem(commands.Cog):
         )
 
         panel_data = guild_data.get("panels", {}).get(panel_key, {})
-        categories = panel_data.get("categories") or guild_data["categories"]
+        categories = guild_data["categories"] if panel_key == "default" else panel_data.get("categories", {})
 
         if category_key not in categories:
 
