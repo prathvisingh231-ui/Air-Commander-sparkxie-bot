@@ -337,6 +337,11 @@ def ensure_guild(data, guild_id):
             )
         )
 
+    # The legacy/default Support panel continues to use the guild's category
+    # configuration. Other named panels keep independent category snapshots.
+    if "default" in guild_data.get("panels", {}):
+        guild_data["panels"]["default"]["categories"] = guild_data["categories"]
+
     return guild_data
 
 
