@@ -150,6 +150,7 @@ DEFAULT_GUILD_DATA = {
         }
     },
 
+    "panels": {},
     "panel": {
         "title": "✈️ Air Commander Support Center",
         "description": (
@@ -316,6 +317,17 @@ def ensure_guild(data, guild_id):
         "naming",
         "ticket-{username}"
     )
+
+    # Keep legacy configuration and expose it as the default named panel.
+    guild_data.setdefault("panels", {})
+    if "default" not in guild_data["panels"]:
+        guild_data["panels"]["default"] = {
+            **json.loads(json.dumps(DEFAULT_GUILD_DATA["panel"])),
+            **guild_data.get("panel", {}),
+            "name": "Support",
+            "categories": json.loads(json.dumps(guild_data.get("categories", {}))),
+            "config": json.loads(json.dumps(guild_data.get("config", {})))
+        }
 
     # Make sure old guilds have General Support
     if not guild_data["categories"]:
@@ -578,37 +590,24 @@ def build_category_options(guild_data):
 
 class TicketPanelView(discord.ui.View):
 
-    def __init__(
-        self,
-        cog,
-        guild_id=None
-    ):
+    def __init__(self, cog, guild_id=None, panel_key="default"):
         super().__init__(
             timeout=None
         )
 
         self.cog = cog
         self.guild_id = guild_id
-
-        self.add_item(
-            TicketCategorySelect(
-                cog,
-                guild_id
-            )
-        )
+        self.panel_key = panel_key
+        self.add_item(TicketCategorySelect(cog, guild_id, panel_key))
 
 
 class TicketCategorySelect(discord.ui.Select):
 
-    def __init__(
-        self,
-        cog,
-        guild_id=None
-    ):
+    def __init__(self, cog, guild_id=None, panel_key="default"):
 
         self.cog = cog
         self.guild_id = guild_id
-
+        self.panel_key = panel_key
         options = []
 
         try:
@@ -616,13 +615,10 @@ class TicketCategorySelect(discord.ui.Select):
 
             if guild_id is not None:
 
-                guild_data = ensure_guild(
-                    data,
-                    guild_id
-                )
-
+                guild_data = ensure_guild(data, guild_id)
+                panel_data = guild_data.get("panels", {}).get(panel_key, {})
                 options = build_category_options(
-                    guild_data
+                    {"categories": panel_data.get("categories") or guild_data.get("categories", {})}
                 )
 
         except Exception as e:
@@ -665,8 +661,7 @@ class TicketCategorySelect(discord.ui.Select):
     ):
 
         await self.cog.handle_category_select(
-            interaction,
-            self.values[0]
+            interaction, self.values[0], self.panel_key
         )
 
 
@@ -772,7 +767,8 @@ class TicketSystem(commands.Cog):
 
     async def refresh_panel(
         self,
-        guild: discord.Guild
+        guild: discord.Guild,
+        panel_key="default"
     ):
 
         try:
@@ -784,10 +780,7 @@ class TicketSystem(commands.Cog):
                 guild.id
             )
 
-            panel = guild_data.get(
-                "panel",
-                {}
-            )
+            panel = guild_data.get("panels", {}).get(panel_key) or guild_data.get("panel", {})
 
             channel_id = panel.get(
                 "channel_id"
@@ -815,14 +808,8 @@ class TicketSystem(commands.Cog):
             except Exception:
                 return
 
-            embed = self.panel_embed(
-                guild_data
-            )
-
-            view = TicketPanelView(
-                self,
-                guild.id
-            )
+            embed = self.panel_embed({"panel": panel})
+            view = TicketPanelView(self, guild.id, panel_key)
 
             try:
                 await message.edit(
@@ -849,7 +836,7 @@ class TicketSystem(commands.Cog):
 
     def panel_embed(self, guild_data):
 
-        panel = guild_data["panel"]
+        panel = guild_data.get("panel", guild_data)
 
         embed = discord.Embed(
             title=panel.get(
@@ -885,7 +872,8 @@ class TicketSystem(commands.Cog):
     async def handle_category_select(
         self,
         interaction: discord.Interaction,
-        category_key: str
+        category_key: str,
+        panel_key="default"
     ):
 
         guild = interaction.guild
@@ -900,7 +888,8 @@ class TicketSystem(commands.Cog):
             guild.id
         )
 
-        categories = guild_data["categories"]
+        panel_data = guild_data.get("panels", {}).get(panel_key, {})
+        categories = panel_data.get("categories") or guild_data["categories"]
 
         if category_key not in categories:
 
@@ -944,12 +933,10 @@ class TicketSystem(commands.Cog):
             category_key
         ]
 
+        ticket_guild_data = dict(guild_data)
+        ticket_guild_data["config"] = panel_data.get("config") or guild_data["config"]
         channel = await self.create_ticket(
-            guild,
-            interaction.user,
-            category_key,
-            category_data,
-            guild_data
+            guild, interaction.user, category_key, category_data, ticket_guild_data
         )
 
         if channel is None:
@@ -1387,7 +1374,8 @@ class TicketSystem(commands.Cog):
     )
     async def panel_create(
         self,
-        interaction: discord.Interaction
+        interaction: discord.Interaction,
+        name: str = "Support"
     ):
 
         if not interaction.guild:
@@ -1403,35 +1391,22 @@ class TicketSystem(commands.Cog):
             interaction.guild.id
         )
 
-        guild_data["panel"] = {
-            "title":
-                "✈️ Air Commander Support Center",
-
-            "description":
-                (
-                    "Need help? Open a support ticket below.\n\n"
-                    "Our support team will assist you as soon as possible.\n\n"
-                    "Select a category from the menu below."
-                ),
-
-            "color":
-                0x5865F2,
-
-            "footer":
-                "Air Commander • Support System",
-
-            "channel_id":
-                None,
-
-            "message_id":
-                None
+        key = make_category_key(name)
+        if not key:
+            return await interaction.response.send_message("Enter a valid panel name.", ephemeral=True)
+        panels = guild_data.setdefault("panels", {})
+        if key in panels:
+            return await interaction.response.send_message(f"Panel '{key}' already exists.", ephemeral=True)
+        panels[key] = {
+            "name": name[:80], "title": f"✈️ {name[:240]}",
+            "description": "Need help? Open a ticket below.\n\nSelect a category from the menu.",
+            "color": 0x5865F2, "footer": f"Air Commander • {name[:150]}",
+            "channel_id": None, "message_id": None,
+            "categories": json.loads(json.dumps(guild_data.get("categories", {}))),
+            "config": json.loads(json.dumps(guild_data.get("config", {})))
         }
-
         save_data(data)
-
-        await interaction.response.send_message(
-            "✅ Ticket panel created/reset successfully."
-        )
+        await interaction.response.send_message(f"Created panel '{name}' with key '{key}'.", ephemeral=True)
 
     # ========================================================
     # PANEL EDIT
@@ -1454,7 +1429,8 @@ class TicketSystem(commands.Cog):
         interaction: discord.Interaction,
         title: str = None,
         description: str = None,
-        color: str = None
+        color: str = None,
+        name: str = "default"
     ):
 
         if not interaction.guild:
@@ -1470,7 +1446,12 @@ class TicketSystem(commands.Cog):
             interaction.guild.id
         )
 
-        panel = guild_data["panel"]
+        panel_key = make_category_key(name) or "default"
+        panel = guild_data.get("panels", {}).get(panel_key)
+        if panel is None and panel_key == "default":
+            panel = guild_data["panel"]
+        if panel is None:
+            return await interaction.response.send_message(f"Panel '{panel_key}' not found.", ephemeral=True)
 
         if title:
             panel["title"] = title[:256]
@@ -1514,13 +1495,8 @@ class TicketSystem(commands.Cog):
 
         save_data(data)
 
-        await self.refresh_panel(
-            interaction.guild
-        )
-
-        await interaction.response.send_message(
-            "✅ Ticket panel updated."
-        )
+        await self.refresh_panel(interaction.guild, panel_key)
+        await interaction.response.send_message(f"Panel '{panel_key}' updated.")
 
     # ========================================================
     # PANEL SEND
@@ -1539,7 +1515,8 @@ class TicketSystem(commands.Cog):
     async def panel_send(
         self,
         interaction: discord.Interaction,
-        channel: discord.TextChannel
+        channel: discord.TextChannel,
+        name: str = "default"
     ):
 
         if not interaction.guild:
@@ -1555,15 +1532,14 @@ class TicketSystem(commands.Cog):
             interaction.guild.id
         )
 
-        embed = self.panel_embed(
-            guild_data
-        )
-
-        # Guild-specific category dropdown
-        view = TicketPanelView(
-            self,
-            interaction.guild.id
-        )
+        panel_key = make_category_key(name) or "default"
+        panel = guild_data.get("panels", {}).get(panel_key)
+        if panel is None and panel_key == "default":
+            panel = guild_data["panel"]
+        if panel is None:
+            return await interaction.response.send_message(f"Panel '{panel_key}' not found. Create it first.", ephemeral=True)
+        embed = self.panel_embed({"panel": panel})
+        view = TicketPanelView(self, interaction.guild.id, panel_key)
 
         try:
 
@@ -1580,13 +1556,11 @@ class TicketSystem(commands.Cog):
 
             return
 
-        guild_data["panel"]["channel_id"] = (
-            channel.id
-        )
-
-        guild_data["panel"]["message_id"] = (
-            message.id
-        )
+        panel["channel_id"] = channel.id
+        panel["message_id"] = message.id
+        if panel_key == "default":
+            guild_data["panel"]["channel_id"] = channel.id
+            guild_data["panel"]["message_id"] = message.id
 
         save_data(data)
 
@@ -1594,10 +1568,7 @@ class TicketSystem(commands.Cog):
         try:
 
             self.bot.add_view(
-                TicketPanelView(
-                    self,
-                    interaction.guild.id
-                ),
+                TicketPanelView(self, interaction.guild.id, panel_key),
                 message_id=message.id
             )
 
@@ -1613,6 +1584,24 @@ class TicketSystem(commands.Cog):
         )
 
     # ========================================================
+    # PANEL LIST
+    # ========================================================
+
+    @panel.command(name="list", description="List configured ticket panels.")
+    @app_commands.checks.has_permissions(administrator=True)
+    async def panel_list(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Server only.", ephemeral=True)
+        data = load_data()
+        gd = ensure_guild(data, interaction.guild.id)
+        lines = []
+        for key, item in gd.get("panels", {}).items():
+            channel_id = item.get("channel_id")
+            channel = interaction.guild.get_channel(int(channel_id)) if channel_id else None
+            lines.append("• {} — key: {} — channel: {}".format(item.get("name", key), key, channel.mention if channel else "Not sent"))
+        await interaction.response.send_message("\n".join(lines) if lines else "No panels configured.", ephemeral=True)
+
+    # ========================================================
     # PANEL DELETE
     # ========================================================
 
@@ -1625,7 +1614,8 @@ class TicketSystem(commands.Cog):
     )
     async def panel_delete(
         self,
-        interaction: discord.Interaction
+        interaction: discord.Interaction,
+        name: str = "default"
     ):
 
         if not interaction.guild:
@@ -1641,13 +1631,14 @@ class TicketSystem(commands.Cog):
             interaction.guild.id
         )
 
-        channel_id = guild_data["panel"].get(
-            "channel_id"
-        )
-
-        message_id = guild_data["panel"].get(
-            "message_id"
-        )
+        panel_key = make_category_key(name) or "default"
+        panel = guild_data.get("panels", {}).get(panel_key)
+        if panel is None and panel_key == "default":
+            panel = guild_data["panel"]
+        if panel is None:
+            return await interaction.response.send_message(f"Panel '{panel_key}' not found.", ephemeral=True)
+        channel_id = panel.get("channel_id")
+        message_id = panel.get("message_id")
 
         if not channel_id or not message_id:
 
@@ -1674,14 +1665,13 @@ class TicketSystem(commands.Cog):
             except Exception:
                 pass
 
-        guild_data["panel"]["channel_id"] = None
-        guild_data["panel"]["message_id"] = None
-
+        panel["channel_id"] = None
+        panel["message_id"] = None
+        if panel_key == "default":
+            guild_data["panel"]["channel_id"] = None
+            guild_data["panel"]["message_id"] = None
         save_data(data)
-
-        await interaction.response.send_message(
-            "🗑️ Ticket panel deleted."
-        )
+        await interaction.response.send_message(f"Panel '{panel_key}' message deleted; configuration retained.")
 
     # ========================================================
     # CATEGORY ADD
