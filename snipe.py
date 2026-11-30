@@ -1768,7 +1768,8 @@ class TicketSystem(commands.Cog):
         emoji="Category emoji",
         description="Category description",
         prefix="Ticket channel prefix",
-        category_type="Category type. Use panel for dropdown categories."
+        category_type="Category type. Use panel for dropdown categories.",
+        panel_name="Optional named panel to add this category to; omit for Support."
     )
     @app_commands.choices(
         category_type=[
@@ -1788,7 +1789,8 @@ class TicketSystem(commands.Cog):
         emoji: str = "🎫",
         description: str = "Get help from our support team.",
         prefix: str = "ticket",
-        category_type: app_commands.Choice[str] = None
+        category_type: app_commands.Choice[str] = None,
+        panel_name: str = None
     ):
 
         if not interaction.guild:
@@ -1826,9 +1828,22 @@ class TicketSystem(commands.Cog):
 
             return
 
-        # Prevent same display name
+        target_panel = None
+        target_categories = guild_data["categories"]
+        if panel_name:
+            panel_key = make_category_key(panel_name)
+            if panel_key == "support" and "support" not in guild_data.get("panels", {}):
+                panel_key = "default"
+            target_panel = guild_data.get("panels", {}).get(panel_key)
+            if target_panel is None:
+                return await interaction.response.send_message(
+                    f"Panel '{panel_name}' not found. Use /ticket panel list.", ephemeral=True
+                )
+            target_categories = target_panel.setdefault("categories", {})
+
+        # Prevent duplicate category names within the selected panel
         for existing_key, existing_category in (
-            guild_data["categories"].items()
+            target_categories.items()
         ):
 
             if (
@@ -1846,7 +1861,7 @@ class TicketSystem(commands.Cog):
                 return
 
         # Prevent same key
-        if key in guild_data["categories"]:
+        if key in target_categories:
 
             await interaction.response.send_message(
                 "❌ A category with this key already exists."
@@ -1860,7 +1875,7 @@ class TicketSystem(commands.Cog):
             else "panel"
         )
 
-        guild_data["categories"][key] = {
+        target_categories[key] = {
 
             "name":
                 name[:100],
@@ -1882,17 +1897,18 @@ class TicketSystem(commands.Cog):
 
         save_data(data)
 
-        # Automatically update existing panel
-        await self.refresh_panel(
-            interaction.guild
-        )
+        # Refresh only the panel that received the category.
+        if target_panel is not None:
+            target_key = make_category_key(target_panel.get("name", panel_name))
+            await self.refresh_panel(interaction.guild, target_key)
+            target_label = target_panel.get("name", panel_name)
+        else:
+            await self.refresh_panel(interaction.guild)
+            target_label = "Support"
 
         await interaction.response.send_message(
-            (
-                f"✅ Added `{name}` to the ticket panel.\n\n"
-                f"🔑 Category key: `{key}`\n"
-                f"📌 Type: `panel`"
-            )
+            f"✅ Added '{name}' to panel **{target_label}**.\n\n"
+            f"🔑 Category key: '{key}'\n📌 Type: 'panel'"
         )
 
     # ========================================================
