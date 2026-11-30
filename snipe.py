@@ -919,7 +919,9 @@ class TicketSystem(commands.Cog):
         ]
 
         ticket_guild_data = dict(guild_data)
-        ticket_guild_data["config"] = panel_data.get("config") or guild_data["config"]
+        ticket_guild_data["config"] = dict(panel_data.get("config") or guild_data["config"])
+        if category_data.get("log_channel_id"):
+            ticket_guild_data["config"]["log_channel_id"] = category_data["log_channel_id"]
         channel = await self.create_ticket(
             guild, interaction.user, category_key, category_data, ticket_guild_data
         )
@@ -1044,10 +1046,7 @@ class TicketSystem(commands.Cog):
                 parent = None
 
         channel_name = make_ticket_name(
-            config.get(
-                "naming",
-                "ticket-{username}"
-            ),
+            category_data.get("naming") or config.get("naming", "ticket-{username}"),
             member,
             category_key
         )
@@ -2353,7 +2352,10 @@ class TicketSystem(commands.Cog):
         category_key: str,
         support_role: discord.Role = None,
         ticket_category: discord.CategoryChannel = None,
-        claimed_only: bool = None
+        claimed_only: bool = None,
+        log_channel: discord.TextChannel = None,
+        naming: str = None,
+        panel_name: str = None
     ):
         if not interaction.guild:
             return await interaction.response.send_message(
@@ -2362,9 +2364,18 @@ class TicketSystem(commands.Cog):
 
         data = load_data()
         guild_data = ensure_guild(data, interaction.guild.id)
-        matched_key, category_data = find_category(guild_data, category_key)
+        target_data = guild_data
+        if panel_name:
+            panel_key = make_category_key(panel_name)
+            if panel_key == "support" and "support" not in guild_data.get("panels", {}):
+                panel_key = "default"
+            panel_data = guild_data.get("panels", {}).get(panel_key)
+            if panel_data is None:
+                return await interaction.response.send_message("Panel not found. Use /ticket panel list.", ephemeral=True)
+            target_data = {"categories": panel_data.get("categories") or guild_data.get("categories", {})}
+        matched_key, category_data = find_category(target_data, category_key)
         if not matched_key:
-            available = ", ".join(guild_data["categories"].keys()) or "none"
+            available = ", ".join(target_data["categories"].keys()) or "none"
             return await interaction.response.send_message(
                 f"Category not found. Available keys: {available}", ephemeral=True
             )
@@ -2375,17 +2386,28 @@ class TicketSystem(commands.Cog):
             category_data["ticket_category_id"] = ticket_category.id
         if claimed_only is not None:
             category_data["claimed_only"] = claimed_only
+        if log_channel is not None:
+            category_data["log_channel_id"] = log_channel.id
+        if naming is not None:
+            if not naming.strip() or len(naming) > 90:
+                return await interaction.response.send_message("Naming template must be 1–90 characters.", ephemeral=True)
+            category_data["naming"] = naming.strip()
 
         save_data(data)
         role_id = category_data.get("support_role_id")
         role_obj = interaction.guild.get_role(int(role_id)) if role_id else None
         parent_id = category_data.get("ticket_category_id")
         parent_obj = interaction.guild.get_channel(int(parent_id)) if parent_id else None
+        log_id = category_data.get("log_channel_id")
+        log_obj = interaction.guild.get_channel(int(log_id)) if log_id else None
         privacy = bool(category_data.get("claimed_only", False))
         await interaction.response.send_message(
             f"Settings saved for {category_data.get('name', matched_key)} ({matched_key}).\n"
+            f"Panel: {panel_name or 'Global'}\n"
             f"Support role: {role_obj.mention if role_obj else 'Not set'}\n"
-            f"Ticket channel category: {parent_obj.name if isinstance(parent_obj, discord.CategoryChannel) else 'Global default'}\n"
+            f"Ticket channel category: {parent_obj.name if isinstance(parent_obj, discord.CategoryChannel) else 'Panel/global default'}\n"
+            f"Log channel: {log_obj.mention if log_obj else 'Panel default'}\n"
+            f"Naming: {category_data.get('naming', 'Panel default')}\n"
             f"Only claimant has staff access after claiming: {'ON' if privacy else 'OFF'}",
             ephemeral=True
         )
