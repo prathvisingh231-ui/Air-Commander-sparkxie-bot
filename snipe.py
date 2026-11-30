@@ -1713,6 +1713,18 @@ class TicketSystem(commands.Cog):
             panel = gd.get("panel", {})
         if panel is None:
             return await interaction.response.send_message("Panel not found. Use /ticket panel list.", ephemeral=True)
+
+        # If only the panel name is supplied, open its category manager.
+        # Supplying any config field keeps the existing settings behavior.
+        if all(value is None for value in (support_role, log_channel, ticket_category, transcript, naming)):
+            categories = gd.get("categories", {}) if key == "default" else panel.get("categories", {})
+            manager = PanelCategoryManagerView(self, interaction.guild.id, key, categories)
+            return await interaction.response.send_message(
+                embed=await manager.make_embed(),
+                view=manager if categories else None,
+                ephemeral=True
+            )
+
         config = panel.setdefault("config", json.loads(json.dumps(gd.get("config", {}))))
         if support_role is not None:
             config["support_role_id"] = support_role.id
