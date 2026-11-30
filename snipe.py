@@ -716,41 +716,54 @@ class TicketSystem(commands.Cog):
     async def restore_persistent_views(self):
 
         try:
-
-            # Ticket control buttons
-            self.bot.add_view(
-                TicketControlView(self)
-            )
-
+            self.bot.add_view(TicketControlView(self))
             data = load_data()
+            changed = False
 
-            # Restore configured panels individually
-            for guild_id, guild_data in data.items():
-
+            # Migrate old named panels and refresh their saved dropdown messages.
+            for guild_id in list(data.keys()):
                 try:
                     if not str(guild_id).isdigit():
                         continue
-
+                    ensure_guild(data, int(guild_id))
+                    changed = True
+                    guild = self.bot.get_guild(int(guild_id))
+                    guild_data = data[guild_id]
                     panels = guild_data.get("panels") or {"default": guild_data.get("panel", {})}
+
                     for panel_key, panel in panels.items():
                         channel_id = panel.get("channel_id")
                         message_id = panel.get("message_id")
                         if not channel_id or not message_id:
                             continue
-                        self.bot.add_view(
-                            TicketPanelView(self, int(guild_id), panel_key),
-                            message_id=int(message_id)
-                        )
 
+                        view = TicketPanelView(self, int(guild_id), panel_key)
+                        self.bot.add_view(view, message_id=int(message_id))
+
+                        if guild:
+                            channel = guild.get_channel(int(channel_id))
+                            if channel:
+                                try:
+                                    message = await channel.fetch_message(int(message_id))
+                                    await message.edit(
+                                        embed=self.panel_embed({"panel": panel}),
+                                        view=TicketPanelView(self, int(guild_id), panel_key)
+                                    )
+                                except Exception as refresh_error:
+                                    print(
+                                        f"[Ticket] Saved panel refresh failed: "
+                                        f"{type(refresh_error).__name__}: {refresh_error}"
+                                    )
                 except Exception as e:
                     print(
-                        f"[Ticket] Panel restore failed "
-                        f"for guild {guild_id}: "
+                        f"[Ticket] Panel restore failed for guild {guild_id}: "
                         f"{type(e).__name__}: {e}"
                     )
 
-        except Exception as e:
+            if changed:
+                save_data(data)
 
+        except Exception as e:
             print(
                 f"[Ticket] Persistent view error: "
                 f"{type(e).__name__}: {e}"
