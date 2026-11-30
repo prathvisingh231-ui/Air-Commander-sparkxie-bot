@@ -325,7 +325,7 @@ def ensure_guild(data, guild_id):
             **json.loads(json.dumps(DEFAULT_GUILD_DATA["panel"])),
             **guild_data.get("panel", {}),
             "name": "Support",
-            "categories": json.loads(json.dumps(guild_data.get("categories", {}))),
+            "categories": {},
             "config": json.loads(json.dumps(guild_data.get("config", {})))
         }
 
@@ -632,15 +632,15 @@ class TicketCategorySelect(discord.ui.Select):
                 f"{type(e).__name__}: {e}"
             )
 
-        # Fallback
+        # Discord requires at least one option. Keep an empty panel empty
+        # instead of silently showing the global panel's categories.
         if not options:
-
             options = [
                 discord.SelectOption(
-                    label="General Support",
-                    description="Get general support.",
-                    emoji="🎫",
-                    value="general"
+                    label="No categories configured",
+                    description="An administrator must add categories to this panel.",
+                    emoji="⚙️",
+                    value="__no_categories__"
                 )
             ]
 
@@ -665,6 +665,11 @@ class TicketCategorySelect(discord.ui.Select):
         interaction: discord.Interaction
     ):
 
+        if self.values[0] == "__no_categories__":
+            return await interaction.response.send_message(
+                "This ticket panel has no categories configured yet. Ask an administrator to add categories to this panel.",
+                ephemeral=True
+            )
         await self.cog.handle_category_select(
             interaction, self.values[0], self.panel_key
         )
