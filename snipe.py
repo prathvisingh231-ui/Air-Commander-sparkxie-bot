@@ -1356,7 +1356,7 @@ class TicketSystem(commands.Cog):
 
     @panel.command(
         name="create",
-        description="Create or reset the ticket panel."
+        description="Create a separate named ticket panel."
     )
     @app_commands.checks.has_permissions(
         administrator=True
@@ -1408,7 +1408,8 @@ class TicketSystem(commands.Cog):
     @app_commands.describe(
         title="Panel title",
         description="Panel description",
-        color="Hex color, example: #5865F2"
+        color="Hex color, example: #5865F2",
+        name="Panel name or key to edit"
     )
     @app_commands.checks.has_permissions(
         administrator=True
@@ -1498,7 +1499,8 @@ class TicketSystem(commands.Cog):
         description="Send the ticket panel."
     )
     @app_commands.describe(
-        channel="Channel where the panel should be sent."
+        channel="Channel where the panel should be sent.",
+        name="Panel name or key to send (default: default/Support)"
     )
     @app_commands.checks.has_permissions(
         administrator=True
@@ -1573,7 +1575,7 @@ class TicketSystem(commands.Cog):
             )
 
         await interaction.response.send_message(
-            f"✅ Ticket panel sent to {channel.mention}."
+            f"✅ Panel '{panel_key}' sent to {channel.mention}."
         )
 
     # ========================================================
@@ -2348,7 +2350,10 @@ class TicketSystem(commands.Cog):
         category_key="Exact key from /ticket category list",
         support_role="Staff role assigned to this category",
         ticket_category="Discord category where this category's tickets are created",
-        claimed_only="If true, hide staff-role access after one staff member claims the ticket"
+        claimed_only="If true, hide staff-role access after one staff member claims the ticket",
+        log_channel="Optional log channel for this category",
+        naming="Optional channel naming template for this category",
+        panel_name="Optional panel name/key; omit to configure the legacy/default categories"
     )
     @app_commands.checks.has_permissions(administrator=True)
     async def category_config(
