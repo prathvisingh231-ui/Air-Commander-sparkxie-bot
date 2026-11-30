@@ -1573,6 +1573,72 @@ class TicketSystem(commands.Cog):
         )
 
     # ========================================================
+    # PANEL CONFIG
+    # ========================================================
+
+    @panel.command(name="config", description="Configure roles, ticket category, logs and naming for one panel.")
+    @app_commands.describe(
+        name="Panel name or key",
+        support_role="Support staff role for this panel",
+        log_channel="Log channel for this panel",
+        ticket_category="Discord category where this panel creates tickets",
+        transcript="Enable ticket transcripts",
+        naming="Channel naming template: {username}, {category}, {userid}"
+    )
+    @app_commands.checks.has_permissions(administrator=True)
+    async def panel_config(
+        self,
+        interaction: discord.Interaction,
+        name: str = "default",
+        support_role: discord.Role = None,
+        log_channel: discord.TextChannel = None,
+        ticket_category: discord.CategoryChannel = None,
+        transcript: bool = None,
+        naming: str = None
+    ):
+        if not interaction.guild:
+            return await interaction.response.send_message("Server only.", ephemeral=True)
+        data = load_data()
+        gd = ensure_guild(data, interaction.guild.id)
+        key = make_category_key(name) or "default"
+        if key == "support" and "support" not in gd.get("panels", {}):
+            key = "default"
+        panel = gd.get("panels", {}).get(key)
+        if panel is None and key == "default":
+            panel = gd.get("panel", {})
+        if panel is None:
+            return await interaction.response.send_message("Panel not found. Use /ticket panel list.", ephemeral=True)
+        config = panel.setdefault("config", json.loads(json.dumps(gd.get("config", {}))))
+        if support_role is not None:
+            config["support_role_id"] = support_role.id
+        if log_channel is not None:
+            config["log_channel_id"] = log_channel.id
+        if ticket_category is not None:
+            config["ticket_category_id"] = ticket_category.id
+        if transcript is not None:
+            config["transcript"] = transcript
+        if naming is not None:
+            if not naming.strip() or len(naming) > 90:
+                return await interaction.response.send_message("Naming template must be 1–90 characters.", ephemeral=True)
+            config["naming"] = naming.strip()
+        save_data(data)
+        role_id = config.get("support_role_id")
+        log_id = config.get("log_channel_id")
+        parent_id = config.get("ticket_category_id")
+        role = interaction.guild.get_role(int(role_id)) if role_id else None
+        logs = interaction.guild.get_channel(int(log_id)) if log_id else None
+        parent = interaction.guild.get_channel(int(parent_id)) if parent_id else None
+        await interaction.response.send_message(
+            "Saved configuration for panel '{}'.\nSupport role: {}\nLog channel: {}\nTicket category: {}\nNaming: {}\nTranscripts: {}".format(
+                panel.get("name", key), role.mention if role else "Not set",
+                logs.mention if logs else "Not set",
+                parent.name if isinstance(parent, discord.CategoryChannel) else "Not set",
+                config.get("naming", "ticket-{username}"), config.get("transcript", True)
+            ),
+            ephemeral=True
+        )
+
+    # ========================================================
     # PANEL LIST
     # ========================================================
 
