@@ -721,31 +721,16 @@ class TicketSystem(commands.Cog):
                     if not str(guild_id).isdigit():
                         continue
 
-                    panel = guild_data.get(
-                        "panel",
-                        {}
-                    )
-
-                    channel_id = panel.get(
-                        "channel_id"
-                    )
-
-                    message_id = panel.get(
-                        "message_id"
-                    )
-
-                    if not channel_id or not message_id:
-                        continue
-
-                    view = TicketPanelView(
-                        self,
-                        int(guild_id)
-                    )
-
-                    self.bot.add_view(
-                        view,
-                        message_id=int(message_id)
-                    )
+                    panels = guild_data.get("panels") or {"default": guild_data.get("panel", {})}
+                    for panel_key, panel in panels.items():
+                        channel_id = panel.get("channel_id")
+                        message_id = panel.get("message_id")
+                        if not channel_id or not message_id:
+                            continue
+                        self.bot.add_view(
+                            TicketPanelView(self, int(guild_id), panel_key),
+                            message_id=int(message_id)
+                        )
 
                 except Exception as e:
                     print(
@@ -1395,8 +1380,8 @@ class TicketSystem(commands.Cog):
         if not key:
             return await interaction.response.send_message("Enter a valid panel name.", ephemeral=True)
         panels = guild_data.setdefault("panels", {})
-        if key in panels:
-            return await interaction.response.send_message(f"Panel '{key}' already exists.", ephemeral=True)
+        if any(str(item.get("name", existing_key)).strip().lower() == name.strip().lower() for existing_key, item in panels.items()):
+            return await interaction.response.send_message(f"Panel '{name}' already exists.", ephemeral=True)
         panels[key] = {
             "name": name[:80], "title": f"✈️ {name[:240]}",
             "description": "Need help? Open a ticket below.\n\nSelect a category from the menu.",
@@ -1447,6 +1432,8 @@ class TicketSystem(commands.Cog):
         )
 
         panel_key = make_category_key(name) or "default"
+        if panel_key == "support" and "support" not in guild_data.get("panels", {}):
+            panel_key = "default"
         panel = guild_data.get("panels", {}).get(panel_key)
         if panel is None and panel_key == "default":
             panel = guild_data["panel"]
@@ -1533,6 +1520,8 @@ class TicketSystem(commands.Cog):
         )
 
         panel_key = make_category_key(name) or "default"
+        if panel_key == "support" and "support" not in guild_data.get("panels", {}):
+            panel_key = "default"
         panel = guild_data.get("panels", {}).get(panel_key)
         if panel is None and panel_key == "default":
             panel = guild_data["panel"]
@@ -1632,6 +1621,8 @@ class TicketSystem(commands.Cog):
         )
 
         panel_key = make_category_key(name) or "default"
+        if panel_key == "support" and "support" not in guild_data.get("panels", {}):
+            panel_key = "default"
         panel = guild_data.get("panels", {}).get(panel_key)
         if panel is None and panel_key == "default":
             panel = guild_data["panel"]
