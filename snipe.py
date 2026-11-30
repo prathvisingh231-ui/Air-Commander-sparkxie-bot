@@ -342,6 +342,15 @@ def ensure_guild(data, guild_id):
     if "default" in guild_data.get("panels", {}):
         guild_data["panels"]["default"]["categories"] = guild_data["categories"]
 
+    # One-time cleanup for named panels created before panel-isolated categories.
+    # Their copied Support categories were inherited accidentally.
+    for panel_key, named_panel in guild_data.get("panels", {}).items():
+        if panel_key == "default":
+            continue
+        if not named_panel.get("categories_initialized", False):
+            named_panel["categories"] = {}
+            named_panel["categories_initialized"] = True
+
     return guild_data
 
 
