@@ -14,11 +14,19 @@ from pathlib import Path
 from collections import defaultdict, deque
 from datetime import timedelta
 
+def _get_extra_owner_ids():
+    """Read configured extra owners without depending on owner_prefix.py version."""
+    try:
+        raw = json.loads(Path("data/extra_owners.json").read_text(encoding="utf-8"))
+        values = raw.get("extra_owners", []) if isinstance(raw, dict) else []
+        return {int(value) for value in values if str(value).isdigit() and int(value) > 0}
+    except (OSError, ValueError, TypeError):
+        return set()
+
 import discord
 from discord.ext import commands
 from discord import app_commands
 
-from owner_prefix import _get_extra_owner_ids
 
 # ============================================================
 # OWNER / EXTRA-OWNER ACTION DMs
