@@ -3973,7 +3973,7 @@ class AntiNukeGroup(
         administrator=True
     )
     @app_commands.check(whitelist_slash_guard)
-async def whitelist(
+    async def whitelist(
         self,
         interaction: discord.Interaction,
         user: discord.Member = None,
@@ -4040,7 +4040,7 @@ async def whitelist(
         administrator=True
     )
     @app_commands.check(whitelist_slash_guard)
-async def unwhitelist(
+    async def unwhitelist(
         self,
         interaction: discord.Interaction,
         user: discord.Member = None,
