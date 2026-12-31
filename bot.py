@@ -21,7 +21,7 @@ from flask import Flask
 import db
 import games
 import basic_commands
-from owner_prefix import setup_owner_prefixless
+from owner_prefix import setup_owner_prefixless, is_bot_owner_id
 
 # Current repository modules (all present on main)
 import autorolesetup
@@ -90,6 +90,7 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 intents.invites = True  # Required for invite create/delete log events
+intents.moderation = True  # Required for AntiNuke audit-log entry events
 
 class AirCommanderBot(commands.Bot):
     async def setup_hook(self):
@@ -1819,7 +1820,7 @@ async def set_cfg(guild_id, **values):
 
 
 async def is_whitelisted(guild_id, user_id):
-    if user_id == OWNER_ID:
+    if is_bot_owner_id(user_id):
         return True
     if not _pool:
         return False
@@ -1872,7 +1873,7 @@ async def punish(member: discord.Member, action: str, reason: str, duration: int
 
 
 def admin_check(interaction: discord.Interaction) -> bool:
-    return bool(interaction.guild and (interaction.user.id == OWNER_ID or interaction.user.guild_permissions.manage_guild))
+    return bool(interaction.guild and (is_bot_owner_id(interaction.user.id) or interaction.user.guild_permissions.manage_guild))
 
 
 def embed(title, description, success=True):
