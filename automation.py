@@ -42,7 +42,7 @@ async def notify_guild_owners(guild, title, description):
     embed.add_field(name="Server", value=f"{guild.name} (`{guild.id}`)"[:1024], inline=False)
     bot = getattr(guild, "_state", None)
     state_http = getattr(bot, "_get_client", None)
-    client = state_http() if callable(state_http) else None
+    client = state_http() if callable(state_http) else state_http
     for user_id in recipient_ids:
         try:
             user = guild.get_member(user_id)
