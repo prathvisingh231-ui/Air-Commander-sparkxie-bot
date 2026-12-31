@@ -14,13 +14,30 @@ from pathlib import Path
 from collections import defaultdict, deque
 from datetime import timedelta
 
-def _get_extra_owner_ids():
-    """Read configured extra owners without depending on owner_prefix.py version."""
+EXTRAOWNER_CONFIG_FILE = Path("data/automation_extraowners.json")
+
+
+def _load_guild_extraowners():
     try:
-        raw = json.loads(Path("data/extra_owners.json").read_text(encoding="utf-8"))
-        values = raw.get("extra_owners", []) if isinstance(raw, dict) else []
-        return {int(value) for value in values if str(value).isdigit() and int(value) > 0}
+        raw = json.loads(EXTRAOWNER_CONFIG_FILE.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
     except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _save_guild_extraowners(data):
+    EXTRAOWNER_CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temp = EXTRAOWNER_CONFIG_FILE.with_suffix(".json.tmp")
+    temp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    temp.replace(EXTRAOWNER_CONFIG_FILE)
+
+
+def _guild_extraowner_ids(guild_id):
+    value = _load_guild_extraowners().get(str(guild_id))
+    try:
+        uid = int(value)
+        return {uid} if uid > 0 else set()
+    except (TypeError, ValueError):
         return set()
 
 import discord
@@ -38,7 +55,7 @@ async def notify_guild_owners(guild, title, description):
         return
     recipient_ids = {int(guild.owner_id)} if getattr(guild, "owner_id", None) else set()
     try:
-        recipient_ids.update(int(uid) for uid in _get_extra_owner_ids())
+        recipient_ids.update(int(uid) for uid in _guild_extraowner_ids(guild.id))
     except Exception as exc:
         print(f"[Owner DM] Could not load extra-owner list: {type(exc).__name__}: {exc}")
     embed = discord.Embed(
@@ -382,7 +399,7 @@ def is_server_owner_or_extraowner(member):
     if member.id == getattr(guild, "owner_id", None):
         return True
     try:
-        return int(member.id) in {int(uid) for uid in _get_extra_owner_ids()}
+        return int(member.id) in _guild_extraowner_ids(guild.id)
     except Exception:
         return False
 
@@ -4341,6 +4358,39 @@ class ServerLogsListener(commands.Cog):
         await self.send_event_log(guild, "mod", "🔨 Member Banned", f"**User:** {discord.utils.escape_markdown(str(user))} ({user.id})", discord.Color.red())
 
 
+# ============================================================
+# SERVER OWNER-ASSIGNED EXTRAOWNER FOR SECURITY WHITELISTS
+# ============================================================
+
+extraowner_group = app_commands.Group(
+    name="extraowner",
+    description="Assign the extra person allowed to manage security whitelists",
+)
+
+
+@extraowner_group.command(name="set", description="Set the extra owner for AntiNuke, AntiLink and AutoMode")
+@app_commands.describe(name="Member allowed to manage these security whitelists")
+async def extraowner_set(interaction: discord.Interaction, name: discord.Member):
+    if not interaction.guild:
+        return await interaction.response.send_message("Use this command inside a server.", ephemeral=True)
+    if interaction.user.id != interaction.guild.owner_id:
+        return await interaction.response.send_message("Only this server's owner can set the extra owner.", ephemeral=True)
+    if name.bot:
+        return await interaction.response.send_message("Bot accounts cannot be assigned as extra owner.", ephemeral=True)
+    if name.id == interaction.guild.owner_id:
+        return await interaction.response.send_message("The server owner already has permission.", ephemeral=True)
+    data = _load_guild_extraowners()
+    data[str(interaction.guild.id)] = name.id
+    try:
+        _save_guild_extraowners(data)
+    except OSError:
+        return await interaction.response.send_message("Couldn't save the extra owner. Check host file permissions.", ephemeral=True)
+    await interaction.response.send_message(
+        f"✅ {name.mention} is now the extra owner for **AntiNuke, AntiLink and AutoMode whitelist management** in this server. Any previously assigned extra owner for this server was replaced.",
+        ephemeral=True,
+    )
+
+
 async def setup(bot):
 
     # --------------------------------------------------------
@@ -4358,6 +4408,19 @@ async def setup(bot):
         return
 
     bot._air_automation_setup = True
+
+    # --------------------------------------------------------
+    # SERVER EXTRAOWNER SLASH COMMAND
+    # --------------------------------------------------------
+    try:
+        if bot.tree.get_command("extraowner") is None:
+            bot.tree.add_command(extraowner_group)
+            print("🔐 /extraowner set loaded.", flush=True)
+        else:
+            print("⚠️ /extraowner command already registered.", flush=True)
+    except Exception as e:
+        print(f"❌ /extraowner setup error: {e}", flush=True)
+
 
     # --------------------------------------------------------
     # AUTOMODE COG
