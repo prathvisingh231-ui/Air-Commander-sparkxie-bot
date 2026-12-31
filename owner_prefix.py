@@ -3,7 +3,6 @@
 # File: owner_prefix.py
 # ============================================================
 
-import os
 import logging
 
 import discord
@@ -11,27 +10,21 @@ from discord.ext import commands
 
 log = logging.getLogger("aircommander.owner_prefix")
 
-# Only these two Discord user IDs can invoke prefix commands without ",".
-# DISCORD_OWNER_ID may add extra IDs from Render as a comma-separated list.
+# Only these three Discord user IDs can invoke prefix commands without ",".
+# No environment-variable or Discord application-owner IDs are added.
 OWNER_IDS = {
     880350253239373855,
     1549994657944043663,
-    1504354088538869892,
+    1562438516187734027,
 }
 
 
 def _get_owner_ids() -> set[int]:
-    owner_ids = set(OWNER_IDS)
-    raw_owner_ids = os.getenv("DISCORD_OWNER_ID", "")
-    for value in raw_owner_ids.split(","):
-        value = value.strip()
-        if value.isdigit():
-            owner_ids.add(int(value))
-    return owner_ids
+    return set(OWNER_IDS)
 
 
 def setup_owner_prefixless(bot: commands.Bot):
-    """Let configured owners run existing prefix commands without the comma.
+    """Let only the configured IDs run existing prefix commands without the comma.
 
     This does not register duplicate commands or bypass the permissions checks
     already attached to each command. Everyone else must keep using the normal
@@ -48,14 +41,7 @@ def setup_owner_prefixless(bot: commands.Bot):
         if message.author.bot or not message.guild:
             return
 
-        is_owner = message.author.id in _get_owner_ids()
-        if not is_owner:
-            try:
-                is_owner = await bot.is_owner(message.author)
-            except discord.DiscordException:
-                is_owner = False
-
-        if not is_owner:
+        if message.author.id not in _get_owner_ids():
             return
 
         text = (message.content or "").strip()
