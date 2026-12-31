@@ -488,9 +488,14 @@ def setup(bot):
     async def prefix_list(ctx):
         if not _admin(ctx.author):
             return await ctx.send("Manage Server permission required.")
-        files = _local_backups(ctx.guild.id)[:15]
-        lines = [f"{p.stem} — {p.stat().st_size:,} bytes" for p in files]
-        await ctx.send("\n".join(lines) if lines else "No backups found on this running instance. Keep downloaded copies outside Render.")
+        local = {p.stem: p.stat().st_size for p in _local_backups(ctx.guild.id)}
+        try:
+            for item in await _stored_backups(ctx.guild.id):
+                local.setdefault(item["backup_id"], item["size_bytes"])
+        except Exception as exc:
+            print(f"[Backup] Persistent prefix list failed: {type(exc).__name__}: {exc}", flush=True)
+        lines = [f"{backup_id} — {size:,} bytes" for backup_id, size in list(local.items())[:15]]
+        await ctx.send("\n".join(lines) if lines else "No backups found in local or PostgreSQL storage. Check the database connection.")
 
     @prefix_backup.command(name="restore")
     @commands.guild_only()
@@ -500,10 +505,16 @@ def setup(bot):
         if not BACKUP_ID_RE.fullmatch(backup_id) or backup_id.split("-")[1] != str(ctx.guild.id):
             return await ctx.send("Invalid backup ID or it belongs to another server.")
         path = _guild_folder(ctx.guild.id) / (backup_id + ".zip")
-        if not path.is_file():
-            return await ctx.send("Backup ID not found on this instance. Render local storage may reset after redeploy.")
+        raw = path.read_bytes() if path.is_file() else None
+        if raw is None:
+            try:
+                raw = await _read_backup(ctx.guild.id, backup_id)
+            except Exception as exc:
+                print(f"[Backup] Persistent prefix restore lookup failed: {type(exc).__name__}: {exc}", flush=True)
+        if raw is None:
+            return await ctx.send("Backup ID not found in local or PostgreSQL storage. Check DATABASE_URL and ,backup list.")
         try:
-            manifest, result, count = await _restore_archive(path.read_bytes(), ctx.guild.id)
+            manifest, result, count = await _restore_archive(raw, ctx.guild.id)
             await ctx.send(f"Restore finished for {ctx.guild.name}. Config files: {count}. {result}\nCreated at: {manifest.get('created_at')}")
         except Exception as exc:
             print(f"[Backup] Restore failed for guild {ctx.guild.id}: {type(exc).__name__}: {exc}", flush=True)
