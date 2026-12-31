@@ -2540,7 +2540,8 @@ async def process_audit_entry(
         if actor is None:
             return
 
-        if actor.bot:
+        # Ignore only this bot's own actions; other bots must be checked too.
+        if bot.user is not None and actor.id == bot.user.id:
             return
 
         if antinuke_is_whitelisted(
