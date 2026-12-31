@@ -1042,30 +1042,25 @@ class AutoMode(commands.Cog):
         if not message.guild:
             return
 
-        config = get_automode_config(
-            message.guild.id
-        )
-
-        if not config.get(
-            "enabled",
-            False
-        ):
-            return
-
+        config = get_automode_config(message.guild.id)
         member = message.author
+        content = (message.content or "").strip()
 
-        if automode_is_whitelisted(
-            member,
-            config
-        ):
-            return
-
+        # Anti-Link is an independent module; do not gate it on AutoMode status.
         if is_admin(member):
             return
 
-        content = (
-            message.content or ""
-        ).strip()
+        antilink_config = get_antilink_config(message.guild.id)
+        if antilink_config.get("enabled", False) and contains_link(content):
+            await self.handle_antilink(message)
+            return
+
+        # The remaining filters belong to AutoMode and respect its own whitelist.
+        if not config.get("enabled", False):
+            return
+
+        if automode_is_whitelisted(member, config):
+            return
 
         # ----------------------------------------------------
         # BAD WORD
@@ -1101,12 +1096,6 @@ class AutoMode(commands.Cog):
         # ----------------------------------------------------
 
         if contains_link(content):
-            antilink_config = get_antilink_config(message.guild.id)
-
-            if antilink_config.get("enabled", False):
-                await self.handle_antilink(message)
-                return
-
             if config.get("link_protection", True):
                 try:
                     await message.delete()
