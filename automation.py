@@ -3969,9 +3969,6 @@ class AntiNukeGroup(
         user="User to whitelist",
         role="Role to whitelist"
     )
-    @app_commands.checks.has_permissions(
-        administrator=True
-    )
     @app_commands.check(whitelist_slash_guard)
     async def whitelist(
         self,
@@ -4035,9 +4032,6 @@ class AntiNukeGroup(
     @app_commands.describe(
         user="User to remove",
         role="Role to remove"
-    )
-    @app_commands.checks.has_permissions(
-        administrator=True
     )
     @app_commands.check(whitelist_slash_guard)
     async def unwhitelist(
