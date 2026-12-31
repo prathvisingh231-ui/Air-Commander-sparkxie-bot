@@ -366,6 +366,37 @@ def get_antinuke_config(guild_id):
 # AUTOMODE HELPERS
 # ============================================================
 
+def is_server_owner_or_extraowner(member):
+    """Only the guild owner or configured extra-owners may manage these whitelists."""
+    guild = getattr(member, "guild", None) if member is not None else None
+    if guild is None:
+        return False
+    if member.id == getattr(guild, "owner_id", None):
+        return True
+    try:
+        return int(member.id) in {int(uid) for uid in _get_extra_owner_ids()}
+    except Exception:
+        return False
+
+
+async def whitelist_slash_guard(interaction):
+    if not is_server_owner_or_extraowner(interaction.user):
+        await interaction.response.send_message(
+            "❌ Only this server's owner or a configured extra-owner can manage these whitelists.",
+            ephemeral=True,
+        )
+        return False
+    return True
+
+
+async def whitelist_prefix_guard(ctx):
+    if not is_server_owner_or_extraowner(ctx.author):
+        await ctx.send("❌ Only this server's owner or a configured extra-owner can manage these whitelists.")
+        return False
+    return True
+
+
+
 def automode_is_whitelisted(member, config):
     if member is None:
         return False
@@ -1686,6 +1717,7 @@ automode_whitelist_group = app_commands.Group(
 @app_commands.checks.has_permissions(
     administrator=True
 )
+@app_commands.check(whitelist_slash_guard)
 async def automode_whitelist_user(
     interaction: discord.Interaction,
     user: discord.Member
@@ -1714,6 +1746,7 @@ async def automode_whitelist_user(
 @app_commands.checks.has_permissions(
     administrator=True
 )
+@app_commands.check(whitelist_slash_guard)
 async def automode_whitelist_role(
     interaction: discord.Interaction,
     role: discord.Role
@@ -2141,6 +2174,7 @@ async def automode_prefix_duplicates(
 @commands.has_permissions(
     administrator=True
 )
+@commands.check(whitelist_prefix_guard)
 async def automode_prefix_whitelist(
     ctx
 ):
@@ -2175,6 +2209,7 @@ async def automode_prefix_whitelist(
 @commands.has_permissions(
     administrator=True
 )
+@commands.check(whitelist_prefix_guard)
 async def automode_prefix_whitelist_user(
     ctx,
     member: discord.Member
@@ -2201,6 +2236,7 @@ async def automode_prefix_whitelist_user(
 @commands.has_permissions(
     administrator=True
 )
+@commands.check(whitelist_prefix_guard)
 async def automode_prefix_whitelist_role(
     ctx,
     role: discord.Role
@@ -3662,6 +3698,7 @@ async def antilink_type(interaction: discord.Interaction, link_type: app_command
     link_type=[app_commands.Choice(name=ANTILINK_TYPE_LABELS[t], value=t) for t in ANTILINK_TYPES]
 )
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.check(whitelist_slash_guard)
 async def antilink_whitelist_user(interaction: discord.Interaction, user: discord.Member, link_type: app_commands.Choice[str]):
     config = get_antilink_config(interaction.guild.id)
     ids = config["whitelist_users"].setdefault(link_type.value, [])
@@ -3677,6 +3714,7 @@ async def antilink_whitelist_user(interaction: discord.Interaction, user: discor
     link_type=[app_commands.Choice(name=ANTILINK_TYPE_LABELS[t], value=t) for t in ANTILINK_TYPES]
 )
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.check(whitelist_slash_guard)
 async def antilink_whitelist_role(interaction: discord.Interaction, role: discord.Role, link_type: app_commands.Choice[str]):
     config = get_antilink_config(interaction.guild.id)
     ids = config["whitelist_roles"].setdefault(link_type.value, [])
@@ -3692,6 +3730,7 @@ async def antilink_whitelist_role(interaction: discord.Interaction, role: discor
     link_type=[app_commands.Choice(name=ANTILINK_TYPE_LABELS[t], value=t) for t in ANTILINK_TYPES]
 )
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.check(whitelist_slash_guard)
 async def antilink_unwhitelist_user(interaction: discord.Interaction, user: discord.Member, link_type: app_commands.Choice[str]):
     config = get_antilink_config(interaction.guild.id)
     ids = config["whitelist_users"].setdefault(link_type.value, [])
@@ -3707,6 +3746,7 @@ async def antilink_unwhitelist_user(interaction: discord.Interaction, user: disc
     link_type=[app_commands.Choice(name=ANTILINK_TYPE_LABELS[t], value=t) for t in ANTILINK_TYPES]
 )
 @app_commands.checks.has_permissions(administrator=True)
+@app_commands.check(whitelist_slash_guard)
 async def antilink_unwhitelist_role(interaction: discord.Interaction, role: discord.Role, link_type: app_commands.Choice[str]):
     config = get_antilink_config(interaction.guild.id)
     ids = config["whitelist_roles"].setdefault(link_type.value, [])
@@ -3784,6 +3824,7 @@ async def antilink_prefix_type(ctx, link_type: str, state: str):
 
 @antilink_prefix.group(name="whitelist", invoke_without_command=True)
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_whitelist(ctx):
     config = get_antilink_config(ctx.guild.id)
     users = sum(len(v) for v in config.get("whitelist_users", {}).values())
@@ -3793,6 +3834,7 @@ async def antilink_prefix_whitelist(ctx):
 
 @antilink_prefix_whitelist.command(name="user")
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_whitelist_user(ctx, member: discord.Member, link_type: str):
     link_type = link_type.lower()
     if link_type not in ANTILINK_TYPES:
@@ -3808,6 +3850,7 @@ async def antilink_prefix_whitelist_user(ctx, member: discord.Member, link_type:
 
 @antilink_prefix_whitelist.command(name="role")
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_whitelist_role(ctx, role: discord.Role, link_type: str):
     link_type = link_type.lower()
     if link_type not in ANTILINK_TYPES:
@@ -3823,12 +3866,14 @@ async def antilink_prefix_whitelist_role(ctx, role: discord.Role, link_type: str
 
 @antilink_prefix.group(name="unwhitelist", invoke_without_command=True)
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_unwhitelist(ctx):
     await ctx.send("Use `,antilink unwhitelist user @User <type>` or `,antilink unwhitelist role @Role <type>`.")
 
 
 @antilink_prefix_unwhitelist.command(name="user")
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_unwhitelist_user(ctx, member: discord.Member, link_type: str):
     link_type = link_type.lower()
     if link_type not in ANTILINK_TYPES:
@@ -3844,6 +3889,7 @@ async def antilink_prefix_unwhitelist_user(ctx, member: discord.Member, link_typ
 
 @antilink_prefix_unwhitelist.command(name="role")
 @commands.has_permissions(administrator=True)
+@commands.check(whitelist_prefix_guard)
 async def antilink_prefix_unwhitelist_role(ctx, role: discord.Role, link_type: str):
     link_type = link_type.lower()
     if link_type not in ANTILINK_TYPES:
@@ -3926,7 +3972,8 @@ class AntiNukeGroup(
     @app_commands.checks.has_permissions(
         administrator=True
     )
-    async def whitelist(
+    @app_commands.check(whitelist_slash_guard)
+async def whitelist(
         self,
         interaction: discord.Interaction,
         user: discord.Member = None,
@@ -3992,7 +4039,8 @@ class AntiNukeGroup(
     @app_commands.checks.has_permissions(
         administrator=True
     )
-    async def unwhitelist(
+    @app_commands.check(whitelist_slash_guard)
+async def unwhitelist(
         self,
         interaction: discord.Interaction,
         user: discord.Member = None,
