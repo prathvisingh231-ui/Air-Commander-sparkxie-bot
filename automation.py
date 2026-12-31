@@ -18,6 +18,44 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 
+from owner_prefix import _get_extra_owner_ids
+
+# ============================================================
+# OWNER / EXTRA-OWNER ACTION DMs
+# ============================================================
+
+async def notify_guild_owners(guild, title, description):
+    """DM the Discord server owner and configured Air Commander extra owners."""
+    if guild is None:
+        return
+    recipient_ids = {int(guild.owner_id)} if getattr(guild, "owner_id", None) else set()
+    try:
+        recipient_ids.update(int(uid) for uid in _get_extra_owner_ids())
+    except Exception as exc:
+        print(f"[Owner DM] Could not load extra-owner list: {type(exc).__name__}: {exc}")
+    embed = discord.Embed(
+        title=f"✈️ Air Commander • {title}"[:256],
+        description=str(description)[:4000],
+        color=discord.Color.orange(),
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.add_field(name="Server", value=f"{guild.name} (`{guild.id}`)"[:1024], inline=False)
+    bot = getattr(guild, "_state", None)
+    state_http = getattr(bot, "_get_client", None)
+    client = state_http() if callable(state_http) else None
+    for user_id in recipient_ids:
+        try:
+            user = guild.get_member(user_id)
+            if user is None and client is not None:
+                user = await client.fetch_user(user_id)
+            if user is None:
+                continue
+            await user.send(embed=embed)
+        except Exception as exc:
+            # A user may have DMs closed; do not stop notifying other recipients.
+            print(f"[Owner DM] Could not DM user {user_id}: {type(exc).__name__}: {exc}")
+
+
 
 # ============================================================
 # FILES
@@ -870,25 +908,49 @@ class AutoMode(commands.Cog):
         )
 
         if config.get("warn_enabled", True) and count < config.get("warn_after", 3):
+            await notify_guild_owners(
+                member.guild,
+                "AutoMode Warning",
+                f"Member: {member} (`{member.id}`)\nReason: {reason}\nWarning count: {count}",
+            )
             return
 
+        action = str(config.get("punishment_action", "timeout")).lower()
+        succeeded = False
+        action_name = "Warning"
         if config.get("timeout_enabled", True) and count >= config.get("timeout_after", 5):
-            action = str(config.get("punishment_action", "timeout")).lower()
             if action == "kick":
+                action_name = "Kick"
                 try:
                     await member.kick(reason=f"AutoMode escalation: {reason}")
+                    succeeded = True
                     await self.send_log(member.guild, "AutoMode Kick", f"Member: {member}\\nReason: {reason}", discord.Color.red())
                 except Exception as e:
                     print(f"[AutoMode] Kick error: {e}")
             elif action == "ban":
+                action_name = "Ban"
                 try:
                     await member.ban(reason=f"AutoMode escalation: {reason}", delete_message_days=0)
+                    succeeded = True
                     await self.send_log(member.guild, "AutoMode Ban", f"Member: {member}\\nReason: {reason}", discord.Color.red())
                 except Exception as e:
                     print(f"[AutoMode] Ban error: {e}")
             else:
-                await self.timeout_member(member, reason, config.get("timeout_minutes", 10))
+                action_name = f"Timeout ({config.get('timeout_minutes', 10)} minutes)"
+                succeeded = await self.timeout_member(member, reason, config.get("timeout_minutes", 10))
+        else:
+            await notify_guild_owners(
+                member.guild,
+                "AutoMode Warning",
+                f"Member: {member} (`{member.id}`)\nReason: {reason}\nWarning count: {count}",
+            )
 
+        if action_name != "Warning":
+            await notify_guild_owners(
+                member.guild,
+                f"AutoMode {action_name}",
+                f"Member: {member} (`{member.id}`)\nReason: {reason}\nAction successful: {succeeded}",
+            )
             config.setdefault("warnings", {})[str(member.id)] = 0
             automode_save_all()
 
@@ -1019,6 +1081,11 @@ class AutoMode(commands.Cog):
                 pass
 
         action = "Message Deleted" if deleted else "Message Detected"
+        await notify_guild_owners(
+            message.guild,
+            "Anti-Link Action",
+            f"Member: {member} (`{member.id}`)\nChannel: {getattr(message.channel, 'name', 'unknown')}\nLink type: {ANTILINK_TYPE_LABELS.get(link_type, link_type)}\nAction: {action}\nWarning count: {warning_count}",
+        )
         await self.antilink_log(
             message.guild,
             member,
@@ -2599,6 +2666,12 @@ async def process_audit_entry(
             actor,
             config,
             reason
+        )
+
+        await notify_guild_owners(
+            guild,
+            "AntiNuke Triggered",
+            f"Actor: {actor} (`{actor.id}`)\nAction detected: {action_name}\nThreshold: {count}/{threshold} in {window}s\nPunishment configured: {action_text(config.get('action'))}\nPunishment successful: {punished}",
         )
 
         await send_antinuke_log(
