@@ -119,6 +119,12 @@ async def snipe_message_delete(message):
     description="Show the most recently deleted message."
 )
 async def snipe_prefix(ctx):
+    if not ctx.guild or not ctx.author.guild_permissions.manage_messages:
+        await ctx.send(
+            "❌ You need the **Manage Messages** permission to use snipe."
+        )
+        return
+
     await send_snipe(ctx)
 
 
@@ -127,6 +133,13 @@ async def snipe_prefix(ctx):
 # ============================================================
 
 async def snipe_slash(interaction: discord.Interaction):
+    if not interaction.guild or not interaction.user.guild_permissions.manage_messages:
+        await interaction.response.send_message(
+            "❌ You need the **Manage Messages** permission to use snipe.",
+            ephemeral=True
+        )
+        return
+
     await send_snipe(interaction)
 
 
