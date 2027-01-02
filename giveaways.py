@@ -1009,5 +1009,37 @@ class GiveawayCog(commands.Cog):
         await ctx.send(embed=embed)
 
 
+async def _giveaway_id_autocomplete(self, interaction: discord.Interaction, current: str):
+    """Suggest giveaways belonging only to the current server."""
+    if not interaction.guild:
+        return []
+    try:
+        rows = await db.db_fetch(
+            "SELECT id, prize, status FROM giveaways WHERE guild_id=$1 ORDER BY id DESC LIMIT 100",
+            interaction.guild.id,
+        )
+        query = (current or "").strip().casefold()
+        choices = []
+        for row in rows or []:
+            giveaway_id = int(_row_value(row, "id", 0))
+            prize = str(_row_value(row, "prize", "Giveaway"))
+            status = str(_row_value(row, "status", "active"))
+            label = f"#{giveaway_id} • {prize} • {status}"
+            if not query or query in str(giveaway_id) or query in prize.casefold() or query in status.casefold():
+                choices.append(app_commands.Choice(name=label[:100], value=giveaway_id))
+        return choices[:25]
+    except Exception as exc:
+        log.debug("Giveaway autocomplete unavailable: %s", type(exc).__name__)
+        return []
+
+# Hybrid commands expose their slash-command representation through app_command.
+# Register the same guild-scoped ID picker for every action that takes a giveaway ID.
+for _name in ("giveaway_end", "giveaway_reroll", "giveaway_cancel", "giveaway_entrants"):
+    _hybrid = getattr(GiveawayCog, _name, None)
+    _slash = getattr(_hybrid, "app_command", None)
+    if _slash is not None:
+        _slash.autocomplete("giveaway_id")(_giveaway_id_autocomplete)
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(GiveawayCog(bot))
