@@ -8,6 +8,10 @@ import re
 import random
 import importlib
 from pathlib import Path
+from dotenv import load_dotenv
+
+# Load local .env before reading DISCORD_TOKEN or other settings.
+load_dotenv(Path(__file__).resolve().parent / ".env")
 from datetime import datetime, timezone, timedelta
 from collections import defaultdict, deque
 
