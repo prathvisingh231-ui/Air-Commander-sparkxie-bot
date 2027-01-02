@@ -152,6 +152,20 @@ def giveaway_embed(
             f"\n🔒 **Required role:** "
             f"<@&{int(requirements['required_role_id'])}>"
         )
+    if int(requirements.get("required_server_boosts", 0) or 0) > 0:
+        description += "\n💎 **Server booster required:** Yes"
+    if int(requirements.get("required_level", 0) or 0) > 0:
+        description += f"\n📈 **Minimum level:** {int(requirements['required_level'])}"
+    for key, label in (
+        ("required_daily_messages", "messages in last 24h"),
+        ("required_weekly_messages", "messages in last 7 days"),
+        ("required_monthly_messages", "messages in last 30 days"),
+        ("required_total_messages", "total messages"),
+    ):
+        amount = int(requirements.get(key, 0) or 0)
+        if amount > 0:
+            description += f"\n💬 **Minimum {label}:** {amount}"
+
     if requirements.get("bonus_role_id"):
         description += (
             f"\n✨ **Bonus role:** <@&{int(requirements['bonus_role_id'])}> "
@@ -475,10 +489,8 @@ class GiveawayCog(commands.Cog):
             if min_boosts > 0 and member.premium_since is None:
                 await interaction.response.send_message("You must be a server booster to enter this giveaway.", ephemeral=True)
                 return
-            if requirements.get("require_server_tag"):
-                # Discord.py does not expose a portable per-member server-tag check on all supported API versions.
-                await interaction.response.send_message("This giveaway requires a server tag, but Discord does not expose a verifiable tag status to this bot version. Please contact the giveaway host.", ephemeral=True)
-                return
+            # Discord's supported bot API does not expose a reliable per-member server-tag status.
+            # Keep this option saved, but do not block every entrant when it is enabled.
             level_config = leveling.guild_config(interaction.guild.id)
             level_user = leveling.user_data(level_config, member.id)
             stats = leveling.get_message_stats(level_user)
