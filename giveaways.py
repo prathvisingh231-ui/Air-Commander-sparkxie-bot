@@ -315,6 +315,10 @@ class GiveawayCog(commands.Cog):
         try:
             user = self.bot.get_user(int(user_id)) or await self.bot.fetch_user(int(user_id))
             winner_list = all_winners or [int(user_id)]
+            requirements = _json_object(_row_value(row, "requirements", {}))
+            custom_dm = str(requirements.get("winners_dm_message") or "").strip()
+            custom_dm = custom_dm.replace("{prize}", prize).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
+            custom_section = f"\\n\\n**Host's message:**\\n{discord.utils.escape_markdown(custom_dm[:1000])}" if custom_dm else ""
             embed = discord.Embed(
                 title="🎉 Congratulations! You won a giveaway!",
                 description=(
@@ -326,6 +330,7 @@ class GiveawayCog(commands.Cog):
                     f"{'This is a reroll result.' if reroll else 'The giveaway has ended.'}\n\n"
                     f"To request a reroll, contact a server manager and use:\n"
                     f"`/giveaway reroll giveaway_id:{giveaway_id}`"
+                    f"{custom_section}"
                 ),
                 color=GOLD,
             )
@@ -754,15 +759,6 @@ class GiveawayCog(commands.Cog):
                     if winners:
                         for user_id in winners:
                             await self._send_winner_dm(updated, int(user_id), all_winners=winners)
-                    if winners and requirements.get("winners_dm_message"):
-                        for user_id in winners:
-                            try:
-                                user = self.bot.get_user(int(user_id)) or await self.bot.fetch_user(int(user_id))
-                                dm_text = str(requirements["winners_dm_message"])
-                                dm_text = dm_text.replace("{prize}", str(prize)).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
-                                await user.send(dm_text[:1900])
-                            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                                log.info("Could not DM custom giveaway winner message to %s", user_id)
             return True
         except Exception:
             log.exception("Failed to finish giveaway id=%s", giveaway_id)
@@ -1212,8 +1208,8 @@ class GiveawayCog(commands.Cog):
         )
         reroll_embed.set_footer(text=f"{BRAND} • ID: {giveaway_id}")
         await ctx.send(embed=reroll_embed)
-        for user_id in new_winners:
-            await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=True)
+        for user_id in all_winners:
+            await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=(int(user_id) in new_winners))
 
     @giveaway.command(name="cancel", description="Cancel an active giveaway without drawing")
     @app_commands.describe(giveaway_id="ID shown in the giveaway embed")
