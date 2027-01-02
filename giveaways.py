@@ -300,6 +300,67 @@ class GiveawayCog(commands.Cog):
             int(message_id),
         )
 
+    async def _send_winner_dm(self, row: Any, user_id: int, *, all_winners=None, reroll: bool = False):
+        """Send the same clear winner notice to each newly selected winner."""
+        giveaway_id = int(_row_value(row, "id", 0))
+        guild_id = int(_row_value(row, "guild_id", 0))
+        host_id = int(_row_value(row, "host_id", 0))
+        prize = str(_row_value(row, "prize", "Giveaway"))
+        guild = self.bot.get_guild(guild_id)
+        if guild is None:
+            try:
+                guild = await self.bot.fetch_guild(guild_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                guild = None
+        try:
+            user = self.bot.get_user(int(user_id)) or await self.bot.fetch_user(int(user_id))
+            winner_list = all_winners or [int(user_id)]
+            embed = discord.Embed(
+                title="🎉 Congratulations! You won a giveaway!",
+                description=(
+                    f"Congratulations <@{int(user_id)}>! You won **{discord.utils.escape_markdown(prize)}**.\n\n"
+                    f"**Hosted by:** <@{host_id}>\n"
+                    f"**Server:** {guild.name if guild else 'Discord server'}\n"
+                    f"**Giveaway ID:** `{giveaway_id}`\n\n"
+                    f"**Winner(s):** {', '.join(f'<@{uid}>' for uid in winner_list)}\n\n"
+                    f"{'This is a reroll result.' if reroll else 'The giveaway has ended.'}\n\n"
+                    f"To request a reroll, contact a server manager and use:\n"
+                    f"`/giveaway reroll giveaway_id:{giveaway_id}`"
+                ),
+                color=GOLD,
+            )
+            embed.set_footer(text=f"{BRAND} • Giveaway ID: {giveaway_id}")
+            await user.send(embed=embed)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            log.info("Could not DM giveaway winner %s for giveaway %s", user_id, giveaway_id)
+
+    @commands.Cog.listener()
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent):
+        """Cancel a giveaway if its original giveaway panel is deleted."""
+        try:
+            row = await self._fetch_by_message(int(payload.message_id))
+            if not row or str(_row_value(row, "status", "active")) not in ("active", "paused"):
+                return
+            giveaway_id = int(_row_value(row, "id", 0))
+            await db.db_execute(
+                "UPDATE giveaways SET status='cancelled' WHERE id=$1 AND status IN ('active','paused')",
+                giveaway_id,
+            )
+            channel_id = int(_row_value(row, "channel_id", 0) or 0)
+            channel = self.bot.get_channel(channel_id) if channel_id else None
+            if channel is None and channel_id:
+                try:
+                    channel = await self.bot.fetch_channel(channel_id)
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    channel = None
+            if channel:
+                await channel.send(
+                    f"🛑 Giveaway **#{giveaway_id} — {discord.utils.escape_markdown(str(_row_value(row, 'prize', 'Giveaway')))}** was automatically cancelled because its giveaway panel was deleted."
+                )
+            log.info("Auto-cancelled giveaway %s after panel message %s was deleted", giveaway_id, payload.message_id)
+        except Exception:
+            log.exception("Failed to auto-cancel deleted giveaway panel message %s", payload.message_id)
+
     async def _fetch_active(self, guild_id: Optional[int] = None):
         if guild_id is None:
             return await db.db_fetch(
@@ -690,6 +751,9 @@ class GiveawayCog(commands.Cog):
                         await channel.send(message)
                     except (discord.Forbidden, discord.HTTPException):
                         log.warning("Could not announce winners for giveaway %s", giveaway_id)
+                    if winners:
+                        for user_id in winners:
+                            await self._send_winner_dm(updated, int(user_id), all_winners=winners)
                     if winners and requirements.get("winners_dm_message"):
                         for user_id in winners:
                             try:
@@ -698,7 +762,7 @@ class GiveawayCog(commands.Cog):
                                 dm_text = dm_text.replace("{prize}", str(prize)).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
                                 await user.send(dm_text[:1900])
                             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                                log.info("Could not DM giveaway winner %s", user_id)
+                                log.info("Could not DM custom giveaway winner message to %s", user_id)
             return True
         except Exception:
             log.exception("Failed to finish giveaway id=%s", giveaway_id)
@@ -1128,8 +1192,28 @@ class GiveawayCog(commands.Cog):
         )
         updated = await self._fetch_giveaway(giveaway_id) or row
         await self._edit_giveaway_message(updated, status="ended", winners=all_winners)
-        mentions = ", ".join(f"<@{uid}>" for uid in new_winners)
-        await ctx.send(f"🎲 **Rerolled!** New winner(s): {mentions}")
+
+        prize = str(_row_value(updated, "prize", "Giveaway"))
+        host_id = int(_row_value(updated, "host_id", 0))
+        new_mentions = ", ".join(f"<@{uid}>" for uid in new_winners)
+        all_mentions = ", ".join(f"<@{uid}>" for uid in all_winners)
+        reroll_embed = discord.Embed(
+            title="🎲 Giveaway Reroll — New Winner!",
+            description=(
+                f"🎁 **Prize:** {discord.utils.escape_markdown(prize)}\n"
+                f"👤 **Hosted by:** <@{host_id}>\n"
+                f"🆔 **Giveaway ID:** `{giveaway_id}`\n\n"
+                f"🏆 **New winner(s):** {new_mentions}\n"
+                f"🎉 **All winner(s) so far:** {all_mentions}\n\n"
+                f"Another reroll can be requested by a server manager with:\n"
+                f"`/giveaway reroll giveaway_id:{giveaway_id}`"
+            ),
+            color=GOLD,
+        )
+        reroll_embed.set_footer(text=f"{BRAND} • ID: {giveaway_id}")
+        await ctx.send(embed=reroll_embed)
+        for user_id in new_winners:
+            await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=True)
 
     @giveaway.command(name="cancel", description="Cancel an active giveaway without drawing")
     @app_commands.describe(giveaway_id="ID shown in the giveaway embed")
