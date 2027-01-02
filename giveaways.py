@@ -1041,5 +1041,31 @@ for _name in ("giveaway_end", "giveaway_reroll", "giveaway_cancel", "giveaway_en
         _slash.autocomplete("giveaway_id")(_giveaway_id_autocomplete)
 
 
+async def _giveaway_template_autocomplete(self, interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    try:
+        templates = await self._get_templates(interaction.guild.id)
+        query = (current or "").casefold()
+        return [
+            app_commands.Choice(name=str(name)[:100], value=str(name)[:100])
+            for name in templates
+            if query in str(name).casefold()
+        ][:25]
+    except Exception as exc:
+        log.debug("Giveaway template autocomplete unavailable: %s", type(exc).__name__)
+        return []
+
+for _command_name, _option_name in (
+    ("giveaway_create", "template"),
+    ("giveaway_template_edit", "name"),
+    ("giveaway_template_delete", "name"),
+):
+    _hybrid = getattr(GiveawayCog, _command_name, None)
+    _slash = getattr(_hybrid, "app_command", None)
+    if _slash is not None:
+        _slash.autocomplete(_option_name)(_giveaway_template_autocomplete)
+
+
 async def setup(bot: commands.Bot):
     await bot.add_cog(GiveawayCog(bot))
