@@ -161,6 +161,17 @@ def giveaway_embed(
         mentions = ", ".join(f"<@{int(uid)}>" for uid in winners)
         description += f"\n\n🎊 **Winner(s):** {mentions}"
 
+    custom_color = requirements.get("active_color") if status in ("active", "paused") else requirements.get("end_color")
+    if custom_color is not None:
+        try:
+            color = discord.Color(int(custom_color))
+        except (TypeError, ValueError):
+            pass
+    if requirements.get("other_options"):
+        description += f"\\n\\nℹ️ **Additional info:** {discord.utils.escape_markdown(str(requirements['other_options']))[:1000]}"
+    for role_id in requirements.get("required_role_ids", []):
+        if not requirements.get("required_role_id") or int(role_id) != int(requirements.get("required_role_id")):
+            description += f"\\n🔒 **Also required:** <@&{int(role_id)}>"
     embed = discord.Embed(title=title, description=description, color=color)
     embed.set_footer(
         text=f"{BRAND} • ID: {giveaway_id if giveaway_id is not None else 'pending'}"
@@ -437,23 +448,43 @@ class GiveawayCog(commands.Cog):
             return
 
         requirements = _json_object(_row_value(row, "requirements", {}))
-        required_role_id = requirements.get("required_role_id")
-        if required_role_id:
-            member = interaction.user
-            if not isinstance(member, discord.Member):
-                try:
-                    member = await interaction.guild.fetch_member(interaction.user.id)
-                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                    await interaction.response.send_message(
-                        "I couldn't verify your server roles. Please try again.",
-                        ephemeral=True,
-                    )
-                    return
-            if not any(role.id == int(required_role_id) for role in member.roles):
+        member = interaction.user
+        if not isinstance(member, discord.Member):
+            try:
+                member = await interaction.guild.fetch_member(interaction.user.id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                await interaction.response.send_message("I couldn't verify your server membership. Please try again.", ephemeral=True)
+                return
+
+        member_role_ids = {role.id for role in member.roles}
+        bypass_ids = {int(x) for x in requirements.get("requirement_bypass_role_ids", [])}
+        bypass = bool(member_role_ids.intersection(bypass_ids) or member.guild_permissions.administrator)
+        if not bypass:
+            required_ids = {int(x) for x in requirements.get("required_role_ids", [])}
+            if not required_ids and requirements.get("required_role_id"):
+                required_ids.add(int(requirements["required_role_id"]))
+            missing = required_ids - member_role_ids
+            if missing:
                 await interaction.response.send_message(
-                    f"You need the <@&{int(required_role_id)}> role to enter.",
+                    "You need these role(s) to enter: " + ", ".join(f"<@&{rid}>" for rid in sorted(missing)),
                     ephemeral=True,
                 )
+                return
+            min_boosts = int(requirements.get("required_server_boosts", 0) or 0)
+            if min_boosts > 0 and member.premium_since is None:
+                await interaction.response.send_message("You must be a server booster to enter this giveaway.", ephemeral=True)
+                return
+            if requirements.get("require_server_tag"):
+                # Discord.py does not expose a portable per-member server-tag check on all supported API versions.
+                await interaction.response.send_message("This giveaway requires a server tag, but Discord does not expose a verifiable tag status to this bot version. Please contact the giveaway host.", ephemeral=True)
+                return
+            # Level/message-count thresholds are saved with the giveaway; they require the
+            # server's configured leveling/message analytics provider to verify at entry time.
+            if any(int(requirements.get(key, 0) or 0) > 0 for key in (
+                "required_level", "required_daily_messages", "required_weekly_messages",
+                "required_monthly_messages", "required_total_messages"
+            )):
+                await interaction.response.send_message("This giveaway has level/message requirements that are not connected to a verifiable stats provider yet. Please contact the giveaway host.", ephemeral=True)
                 return
 
         try:
@@ -572,6 +603,25 @@ class GiveawayCog(commands.Cog):
                 return False
 
             winners = await self._pick_winners(row)
+            requirements = _json_object(_row_value(row, "requirements", {}))
+            guild_id = int(_row_value(row, "guild_id", 0))
+            guild = self.bot.get_guild(guild_id)
+            if guild is None:
+                try:
+                    guild = await self.bot.fetch_guild(guild_id)
+                except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                    guild = None
+            winner_role_ids = [int(x) for x in requirements.get("winner_role_ids", [])]
+            if guild and winner_role_ids:
+                roles = [guild.get_role(role_id) for role_id in winner_role_ids]
+                roles = [role for role in roles if role is not None]
+                for user_id in winners:
+                    try:
+                        member = guild.get_member(int(user_id)) or await guild.fetch_member(int(user_id))
+                        if roles:
+                            await member.add_roles(*roles, reason=f"Won giveaway #{giveaway_id}")
+                    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                        log.warning("Could not grant giveaway winner roles for user %s", user_id)
             await db.end_giveaway(giveaway_id, winners)
             # Reload so the status/winner data is consistent with PostgreSQL.
             updated = await self._fetch_giveaway(giveaway_id) or row
@@ -599,10 +649,22 @@ class GiveawayCog(commands.Cog):
                             f"🎉 Giveaway for **{discord.utils.escape_markdown(str(prize))}** ended, "
                             "but no eligible entrants were found."
                         )
+                    claim_seconds = int(requirements.get("claim_time_seconds", 86400) or 86400)
+                    if winners:
+                        message += f"\\n⏳ Claim window: {max(1, claim_seconds // 3600)} hour(s). Contact the host if you need help."
                     try:
                         await channel.send(message)
                     except (discord.Forbidden, discord.HTTPException):
                         log.warning("Could not announce winners for giveaway %s", giveaway_id)
+                    if winners and requirements.get("winners_dm_message"):
+                        for user_id in winners:
+                            try:
+                                user = self.bot.get_user(int(user_id)) or await self.bot.fetch_user(int(user_id))
+                                dm_text = str(requirements["winners_dm_message"])
+                                dm_text = dm_text.replace("{prize}", str(prize)).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
+                                await user.send(dm_text[:1900])
+                            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                                log.info("Could not DM giveaway winner %s", user_id)
             return True
         except Exception:
             log.exception("Failed to finish giveaway id=%s", giveaway_id)
