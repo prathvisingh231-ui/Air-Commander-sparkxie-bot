@@ -759,25 +759,44 @@ class GiveawayCog(commands.Cog):
                     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
                         channel = None
                 if channel:
-                    prize = _row_value(updated, "prize", "Giveaway prize")
-                    if winners:
-                        winner_text = ", ".join(f"<@{uid}>" for uid in winners)
-                        message = (
-                            f"🎉 **Giveaway ended!** 🎁 **{discord.utils.escape_markdown(str(prize))}**\n"
-                            f"🏆 **Winner(s):** {winner_text}\n"
-                            f"🆔 ID: {giveaway_id} • Hosted by <@{int(_row_value(updated, 'host_id', 0))}>\n"
-                            f"Staff reroll: `/giveaway reroll` • ID: {giveaway_id}"
-                        )
-                    else:
-                        message = (
-                            f"🎉 Giveaway for **{discord.utils.escape_markdown(str(prize))}** ended, "
-                            "but no eligible entrants were found."
-                        )
+                    prize = str(_row_value(updated, "prize", "Giveaway prize"))
+                    host_id = int(_row_value(updated, "host_id", 0) or 0)
                     claim_seconds = int(requirements.get("claim_time_seconds", 86400) or 86400)
+                    claim_hours = max(1, claim_seconds // 3600)
+                    result_embed = discord.Embed(
+                        title="Congratulations!",
+                        description=(
+                            f"{', '.join(f'<@{int(uid)}>' for uid in winners)} won "
+                            f"**{discord.utils.escape_markdown(prize)}**!"
+                            if winners else
+                            f"The giveaway for **{discord.utils.escape_markdown(prize)}** ended, "
+                            "but no eligible entrants were found."
+                        ),
+                        color=GOLD,
+                    )
+                    result_embed.add_field(
+                        name="Hosted by",
+                        value=f"<@{host_id}>" if host_id else "Unknown",
+                        inline=True,
+                    )
                     if winners:
-                        message += f"\n⏳ Claim window: {max(1, claim_seconds // 3600)} hour(s). Contact the host if you need help."
+                        result_embed.add_field(name="Claim window", value=f"{claim_hours} hour(s)", inline=True)
+                        result_embed.add_field(
+                            name="Reroll Command",
+                            value=f"/giveaway reroll • ID: {giveaway_id}",
+                            inline=False,
+                        )
+                    result_embed.set_footer(text=f"{BRAND} • Giveaway ID: {giveaway_id}")
+                    result_view = discord.ui.View(timeout=None)
+                    source_message_id = _row_value(updated, "message_id")
+                    if source_message_id:
+                        result_view.add_item(discord.ui.Button(
+                            label="Giveaway Message",
+                            style=discord.ButtonStyle.link,
+                            url=f"https://discord.com/channels/{guild_id}/{int(channel_id)}/{int(source_message_id)}",
+                        ))
                     try:
-                        await channel.send(message)
+                        await channel.send(embed=result_embed, view=result_view if result_view.children else None)
                     except (discord.Forbidden, discord.HTTPException):
                         log.warning("Could not announce winners for giveaway %s", giveaway_id)
                     if winners:
