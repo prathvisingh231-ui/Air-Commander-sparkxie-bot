@@ -328,14 +328,12 @@ class GiveawayCog(commands.Cog):
             custom_dm = custom_dm.replace("{prize}", prize).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
             custom_section = f"\n\n**Host's message:**\n{discord.utils.escape_markdown(custom_dm[:1000])}" if custom_dm else ""
             embed = discord.Embed(
-                title="🎉 Congratulations! You won a giveaway!",
+                title="🎉 You won a giveaway!",
                 description=(
-                    f"Congratulations <@{int(user_id)}>! You won **{discord.utils.escape_markdown(prize)}**.\n\n"
-                    f"**Hosted by:** <@{host_id}>\n"
-                    f"**Server:** {guild.name if guild else 'Discord server'}\n"
-                    f"**Giveaway ID:** `{giveaway_id}`\n\n"
-                    f"**Winner(s):** {', '.join(f'<@{uid}>' for uid in winner_list)}\n\n"
-                    f"{'This is a reroll result.' if reroll else 'The giveaway has ended.'}\n\n"
+                    f"Congratulations <@{int(user_id)}>! You won **{discord.utils.escape_markdown(prize)}**.\\n\\n"
+                    f"🎁 **Hosted by:** <@{host_id}>\\n"
+                    f"🌐 **Server:** {guild.name if guild else 'Discord server'}\\n"
+                    f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
                     f"{custom_section}"
                 ),
                 color=GOLD,
@@ -485,13 +483,13 @@ class GiveawayCog(commands.Cog):
 
     async def handle_entry(self, interaction: discord.Interaction):
         if not interaction.guild or not interaction.user:
-            await interaction.followup.send(
+            await interaction.response.send_message(
                 "Giveaways can only be entered inside a server.", ephemeral=True
             )
             return
 
         if not interaction.message:
-            await interaction.followup.send(
+            await interaction.response.send_message(
                 "I couldn't identify this giveaway message.", ephemeral=True
             )
             return
@@ -597,11 +595,10 @@ class GiveawayCog(commands.Cog):
                             return
             except Exception:
                 log.exception("Could not verify giveaway leveling/message requirements")
-                if not interaction.response.is_done():
-                    await interaction.followup.send(
-                        "I couldn't verify giveaway requirements right now. Please try again shortly.",
-                        ephemeral=True,
-                    )
+                await interaction.followup.send(
+                    "I couldn't verify giveaway requirements right now. Please try again shortly.",
+                    ephemeral=True,
+                )
                 return
 
         try:
