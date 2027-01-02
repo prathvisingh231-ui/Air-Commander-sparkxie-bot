@@ -318,7 +318,7 @@ class GiveawayCog(commands.Cog):
             requirements = _json_object(_row_value(row, "requirements", {}))
             custom_dm = str(requirements.get("winners_dm_message") or "").strip()
             custom_dm = custom_dm.replace("{prize}", prize).replace("{server}", guild.name if guild else "the server").replace("{giveaway_id}", str(giveaway_id))
-            custom_section = f"\\n\\n**Host's message:**\\n{discord.utils.escape_markdown(custom_dm[:1000])}" if custom_dm else ""
+            custom_section = f"\n\n**Host's message:**\n{discord.utils.escape_markdown(custom_dm[:1000])}" if custom_dm else ""
             embed = discord.Embed(
                 title="🎉 Congratulations! You won a giveaway!",
                 description=(
