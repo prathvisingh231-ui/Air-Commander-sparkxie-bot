@@ -1234,9 +1234,18 @@ class GiveawayCog(commands.Cog):
                 color=GOLD,
             )
             reroll_embed.set_footer(text=f"{BRAND} • ID: {giveaway_id}")
-            await ctx.send(embed=reroll_embed)
-            for user_id in all_winners:
-                await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=(int(user_id) in new_winners))
+            # Always publish a fresh, visible message under the reroll command.
+            # Do not edit the original giveaway post or make this announcement ephemeral.
+            await ctx.send(embed=reroll_embed, ephemeral=False)
+            # Only newly selected reroll winners receive a DM; previous winners
+            # should not get duplicate winner notifications.
+            for user_id in new_winners:
+                await self._send_winner_dm(
+                    updated,
+                    int(user_id),
+                    all_winners=all_winners,
+                    reroll=True,
+                )
         except Exception:
             log.exception("Giveaway reroll failed for ID %s", giveaway_id)
             try:
