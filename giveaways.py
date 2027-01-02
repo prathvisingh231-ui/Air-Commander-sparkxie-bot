@@ -123,29 +123,29 @@ def giveaway_embed(
 
     if status == "active":
         color = PURPLE
-        title = "🎉 GIVEAWAY"
+        title = f"🎁 {discord.utils.escape_markdown(str(prize))}"
         state = "🟢 **Status:** Active"
     elif status == "paused":
         color = discord.Color.orange()
-        title = "⏸️ GIVEAWAY PAUSED"
+        title = f"⏸️ {discord.utils.escape_markdown(str(prize))} — Paused"
         state = "🟠 **Status:** Paused by staff"
     elif status == "cancelled":
         color = RED
-        title = "🛑 GIVEAWAY CANCELLED"
+        title = f"🛑 {discord.utils.escape_markdown(str(prize))} — Cancelled"
         state = "🔴 **Status:** Cancelled"
     else:
         color = GOLD
-        title = "🏆 GIVEAWAY ENDED"
+        title = f"🏆 {discord.utils.escape_markdown(str(prize))} — Ended"
         state = "⚫ **Status:** Ended"
 
     description = (
-        f"## 🎁 {discord.utils.escape_markdown(str(prize))}\n"
-        f"Hosted by <@{int(host_id)}>\n\n"
+        f"**Click 🎉 below to enter!**\n"
         f"🏆 **Winners:** {int(winner_count)}\n"
-        f"👥 **Entries:** {int(entries)}\n"
-        f"⏰ **Ends:** {_duration_text(ends_at)}\n"
-        f"{state}"
+        f"👤 **Hosted by:** <@{int(host_id)}>\n"
+        f"⏳ **Ends:** {_duration_text(ends_at)}"
     )
+    if entries:
+        description += f"\n👥 **Entries:** {int(entries)}"
 
     if requirements.get("required_role_id"):
         description += (
@@ -166,11 +166,19 @@ def giveaway_embed(
         if amount > 0:
             description += f"\n💬 **Minimum {label}:** {amount}"
 
+    extra_entries = requirements.get("extra_entries", {})
     if requirements.get("bonus_role_id"):
-        description += (
-            f"\n✨ **Bonus role:** <@&{int(requirements['bonus_role_id'])}> "
-            f"({int(requirements.get('bonus_entries', 1))} bonus entries)"
-        )
+        extra_entries = dict(extra_entries)
+        extra_entries[str(requirements["bonus_role_id"])] = int(requirements.get("bonus_entries", 1))
+    if extra_entries:
+        lines = []
+        for role_id, amount in list(extra_entries.items())[:8]:
+            try:
+                lines.append(f"<@&{int(role_id)}> • **{int(amount)}** extra entr{'y' if int(amount) == 1 else 'ies'}")
+            except (TypeError, ValueError):
+                continue
+        if lines:
+            description += "\n\n**✨ Extra Entries**\n" + "\n".join(lines)
 
     if winners:
         mentions = ", ".join(f"<@{int(uid)}>" for uid in winners)
@@ -557,25 +565,34 @@ class GiveawayCog(commands.Cog):
                 return
             # Discord's supported bot API does not expose a reliable per-member server-tag status.
             # Keep this option saved, but do not block every entrant when it is enabled.
-            level_config = leveling.guild_config(interaction.guild.id)
-            level_user = leveling.user_data(level_config, member.id)
-            stats = leveling.get_message_stats(level_user)
-            current_level = leveling.calculate_level(int(level_user.get("xp", 0)))[0]
-            checks = (
-                ("required_level", current_level, "level"),
-                ("required_daily_messages", int(stats.get("today", 0)), "messages in the last 24 hours"),
-                ("required_weekly_messages", int(stats.get("week", 0)), "messages in the last 7 days"),
-                ("required_monthly_messages", int(stats.get("month", 0)), "messages in the last 30 days"),
-                ("required_total_messages", int(stats.get("all", level_user.get("messages", 0))), "total messages"),
-            )
-            for key, actual, label in checks:
-                required = int(requirements.get(key, 0) or 0)
-                if required > actual:
+            try:
+                level_config = leveling.guild_config(interaction.guild.id)
+                level_user = leveling.user_data(level_config, member.id)
+                stats = leveling.get_message_stats(level_user)
+                current_level = leveling.calculate_level(int(level_user.get("xp", 0)))[0]
+                checks = (
+                    ("required_level", current_level, "level"),
+                    ("required_daily_messages", int(stats.get("today", 0)), "messages in the last 24 hours"),
+                    ("required_weekly_messages", int(stats.get("week", 0)), "messages in the last 7 days"),
+                    ("required_monthly_messages", int(stats.get("month", 0)), "messages in the last 30 days"),
+                    ("required_total_messages", int(stats.get("all", level_user.get("messages", 0))), "total messages"),
+                )
+                for key, actual, label in checks:
+                    required = int(requirements.get(key, 0) or 0)
+                    if required > actual:
+                        await interaction.response.send_message(
+                            f"You need at least **{required} {label}** to enter. Your current count is **{actual}**.",
+                            ephemeral=True,
+                        )
+                        return
+            except Exception:
+                log.exception("Could not verify giveaway leveling/message requirements")
+                if not interaction.response.is_done():
                     await interaction.response.send_message(
-                        f"You need at least **{required} {label}** to enter. Your current count is **{actual}**.",
+                        "I couldn't verify giveaway requirements right now. Please try again shortly.",
                         ephemeral=True,
                     )
-                    return
+                return
 
         try:
             existing = await db.db_fetchval(
@@ -740,9 +757,10 @@ class GiveawayCog(commands.Cog):
                     if winners:
                         winner_text = ", ".join(f"<@{uid}>" for uid in winners)
                         message = (
-                            f"🎊 **Giveaway ended!** Prize: **{discord.utils.escape_markdown(str(prize))}**\n"
-                            f"🏆 Winner(s): {winner_text}\n"
-                            f"🆔 Giveaway ID: `{giveaway_id}`"
+                            f"🎉 **Giveaway ended!** 🎁 **{discord.utils.escape_markdown(str(prize))}**\n"
+                            f"🏆 **Winner(s):** {winner_text}\n"
+                            f"🆔 ID: \`{giveaway_id}\` • Hosted by <@{int(_row_value(updated, 'host_id', 0))}>\n"
+                            f"Staff reroll: \`/giveaway reroll\` • ID: \`{giveaway_id}\`"
                         )
                     else:
                         message = (
@@ -1194,15 +1212,13 @@ class GiveawayCog(commands.Cog):
         new_mentions = ", ".join(f"<@{uid}>" for uid in new_winners)
         all_mentions = ", ".join(f"<@{uid}>" for uid in all_winners)
         reroll_embed = discord.Embed(
-            title="🎲 Giveaway Reroll — New Winner!",
+            title="🎉 New Giveaway Winner!",
             description=(
-                f"🎁 **Prize:** {discord.utils.escape_markdown(prize)}\n"
+                f"🎁 **{discord.utils.escape_markdown(prize)}**\n"
                 f"👤 **Hosted by:** <@{host_id}>\n"
-                f"🆔 **Giveaway ID:** `{giveaway_id}`\n\n"
                 f"🏆 **New winner(s):** {new_mentions}\n"
-                f"🎉 **All winner(s) so far:** {all_mentions}\n\n"
-                f"Another reroll can be requested by a server manager with:\n"
-                f"`/giveaway reroll giveaway_id:{giveaway_id}`"
+                f"🎊 **All winner(s):** {all_mentions}\n"
+                f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
             ),
             color=GOLD,
         )
