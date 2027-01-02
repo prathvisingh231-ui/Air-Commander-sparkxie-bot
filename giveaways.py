@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import random
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -723,6 +724,101 @@ class GiveawayCog(commands.Cog):
                 winners = int(saved["winners"])
             if duration == "24h" and saved.get("duration_hours"):
                 duration = f"{int(saved['duration_hours'])}h"
+
+        prize = prize.strip()
+        if not prize or len(prize) > 200:
+            await ctx.send("Prize must be between 1 and 200 characters.")
+            return
+        if not ctx.guild:
+            await ctx.send("Use this command in a server.")
+            return
+        try:
+            def parse_duration(value):
+                value = str(value).strip().lower()
+                match = re.fullmatch(r"(\\d+)(m|h|d|w)", value)
+                if match:
+                    amount, unit = int(match.group(1)), match.group(2)
+                    seconds = amount * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
+                    if 60 <= seconds <= 30 * 86400:
+                        return _utcnow() + timedelta(seconds=seconds)
+                match = re.fullmatch(r"<t:(\\d{9,12})(?::[tTdDfFR])?>", value)
+                if match:
+                    target = datetime.fromtimestamp(int(match.group(1)), timezone.utc)
+                    if _utcnow() < target <= _utcnow() + timedelta(days=30):
+                        return target
+                raise ValueError("Duration must be 1m, 2h, 1d, 1w or a future Discord timestamp within 30 days.")
+            ends_at = parse_duration(duration)
+            claim_match = re.fullmatch(r"(\\d+)(m|h|d)", str(claim_time).strip().lower())
+            if not claim_match or not 1 <= int(claim_match.group(1)) <= 30:
+                raise ValueError("Claim time must be 1m–30d, e.g. 24h.")
+            claim_seconds = int(claim_match.group(1)) * {"m": 60, "h": 3600, "d": 86400}[claim_match.group(2)]
+
+            def parse_ids(value):
+                ids = []
+                for token in re.findall(r"\\d{15,22}", str(value or "")):
+                    if int(token) not in ids:
+                        ids.append(int(token))
+                return ids
+
+            required_role_ids = parse_ids(required_roles)
+            bypass_role_ids = parse_ids(requirement_bypass_roles)
+            winner_role_ids = parse_ids(giveaway_winner_roles)
+            bonus_map = {}
+            for item in re.split(r"[,;]", str(extra_entries or "")):
+                if not item.strip():
+                    continue
+                bits = item.split(":", 1)
+                role_ids = parse_ids(bits[0])
+                if role_ids:
+                    try:
+                        bonus_map[str(role_ids[0])] = max(1, min(100, int(bits[1].strip()))) if len(bits) > 1 else 2
+                    except ValueError:
+                        raise ValueError("Extra entries format: @Role:2, @AnotherRole:3")
+
+            def parse_color(value, fallback):
+                raw = str(value or fallback).strip().lstrip("#")
+                if not re.fullmatch(r"[0-9a-fA-F]{6}", raw):
+                    raise ValueError("Colors must be six-digit hex values, e.g. #5865F2.")
+                return int(raw, 16)
+
+            active_color = parse_color(color, "#5865F2")
+            ended_color = parse_color(end_color, "#2ECC71")
+            final_image_url = str(image).strip() if image else None
+            final_thumbnail_url = str(thumbnail).strip() if thumbnail else None
+            for url in (final_image_url, final_thumbnail_url):
+                if url and (not url.startswith("https://") or len(url) > 1000):
+                    raise ValueError("Image and thumbnail must be HTTPS URLs.")
+        except (ValueError, TypeError) as exc:
+            await ctx.send(f"❌ {exc}")
+            return
+
+        host_member = host or ctx.author
+        requirements = {
+            "required_role_ids": required_role_ids,
+            "required_role_id": required_role_ids[0] if required_role_ids else None,
+            "required_server_boosts": int(required_server_boosts),
+            "require_server_tag": bool(require_server_tag),
+            "required_level": int(required_level),
+            "required_daily_messages": int(required_daily_messages),
+            "required_weekly_messages": int(required_weekly_messages),
+            "required_monthly_messages": int(required_monthly_messages),
+            "required_total_messages": int(required_total_messages),
+            "requirement_bypass_role_ids": bypass_role_ids,
+            "active_color": active_color,
+            "end_color": ended_color,
+            "other_options": str(other_options or "")[:1000],
+            "extra_entries": bonus_map,
+            "winner_role_ids": winner_role_ids,
+            "claim_time_seconds": claim_seconds,
+            "winners_dm_message": str(giveaway_winners_dm_message or "")[:1800],
+            "create_message": str(giveaway_create_message or "")[:1800],
+            "image_url": final_image_url,
+            "thumbnail_url": final_thumbnail_url,
+        }
+        target_channel = channel or ctx.channel
+        if not isinstance(target_channel, (discord.TextChannel, discord.Thread)):
+            await ctx.send("Please select a text channel for the giveaway.")
+            return
 
         # Send the visible message first to get its message_id, then persist
         # its identifiers and settings in PostgreSQL.
