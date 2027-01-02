@@ -1317,7 +1317,15 @@ for _command_name, _option_name in (
     _hybrid = getattr(GiveawayCog, _command_name, None)
     _slash = getattr(_hybrid, "app_command", None)
     if _slash is not None:
-        _slash.autocomplete(_option_name)(_giveaway_template_autocomplete)
+        try:
+            _slash.autocomplete(_option_name)(_giveaway_template_autocomplete)
+        except (TypeError, AttributeError) as exc:
+            # Autocomplete is a convenience only; it must never prevent the bot
+            # from starting if discord.py exposes a different parameter name.
+            log.warning(
+                "Skipping giveaway template autocomplete for %s.%s: %s",
+                _command_name, _option_name, exc,
+            )
 
 
 async def setup(bot: commands.Bot):
