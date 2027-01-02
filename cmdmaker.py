@@ -241,4 +241,23 @@ def setup(bot):
         e = discord.Embed(title="🗑️ Custom Command Deleted", description=f"`/{name}` has been removed from this server.", color=discord.Color.red())
         await interaction.response.send_message(embed=e, ephemeral=True)
 
+    async def custom_command_name_autocomplete(interaction: discord.Interaction, current: str):
+        if not interaction.guild:
+            return []
+        try:
+            rows = await _all(interaction.guild.id)
+            query = (current or "").casefold()
+            return [
+                app_commands.Choice(
+                    name=f"/{row['command_name']} — {row.get('usage', '')}"[:100],
+                    value=str(row["command_name"]),
+                )
+                for row in rows
+                if query in str(row["command_name"]).casefold()
+            ][:25]
+        except Exception:
+            return []
+
+    cmddelete.autocomplete("cmdname")(custom_command_name_autocomplete)
+
     bot._air_load_custom_commands = load_custom_commands
