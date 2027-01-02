@@ -485,43 +485,47 @@ class GiveawayCog(commands.Cog):
 
     async def handle_entry(self, interaction: discord.Interaction):
         if not interaction.guild or not interaction.user:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Giveaways can only be entered inside a server.", ephemeral=True
             )
             return
 
         if not interaction.message:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "I couldn't identify this giveaway message.", ephemeral=True
             )
             return
+
+        # Acknowledge immediately so DB/requirements checks cannot trigger
+        # Discord's 3-second "This interaction failed" timeout.
+        await interaction.response.defer(ephemeral=True, thinking=True)
 
         try:
             row = await self._fetch_by_message(interaction.message.id)
         except Exception:
             log.exception("Database error while loading giveaway for entry")
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "The giveaway database is temporarily unavailable. Please try again.",
                 ephemeral=True,
             )
             return
 
         if not row:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "This giveaway isn't registered in the database.", ephemeral=True
             )
             return
 
         giveaway_id = int(_row_value(row, "id", 0))
         if _row_value(row, "status", "active") != "active":
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "This giveaway has already ended or been cancelled.", ephemeral=True
             )
             return
 
         ends_at = _row_value(row, "ends_at")
         if ends_at and ends_at <= _utcnow():
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "This giveaway has ended. The winner draw is being processed.",
                 ephemeral=True,
             )
@@ -529,7 +533,7 @@ class GiveawayCog(commands.Cog):
             return
 
         if interaction.user.bot:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "Bots cannot enter giveaways.", ephemeral=True
             )
             return
@@ -540,7 +544,7 @@ class GiveawayCog(commands.Cog):
             try:
                 member = await interaction.guild.fetch_member(interaction.user.id)
             except (discord.NotFound, discord.Forbidden, discord.HTTPException):
-                await interaction.response.send_message("I couldn't verify your server membership. Please try again.", ephemeral=True)
+                await interaction.followup.send("I couldn't verify your server membership. Please try again.", ephemeral=True)
                 return
 
         member_role_ids = {role.id for role in member.roles}
@@ -552,41 +556,49 @@ class GiveawayCog(commands.Cog):
                 required_ids.add(int(requirements["required_role_id"]))
             missing = required_ids - member_role_ids
             if missing:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "You need these role(s) to enter: " + ", ".join(f"<@&{rid}>" for rid in sorted(missing)),
                     ephemeral=True,
                 )
                 return
             min_boosts = int(requirements.get("required_server_boosts", 0) or 0)
             if min_boosts > 0 and member.premium_since is None:
-                await interaction.response.send_message("You must be a server booster to enter this giveaway.", ephemeral=True)
+                await interaction.followup.send("You must be a server booster to enter this giveaway.", ephemeral=True)
                 return
             # Discord's supported bot API does not expose a reliable per-member server-tag status.
             # Keep this option saved, but do not block every entrant when it is enabled.
             try:
-                level_config = leveling.guild_config(interaction.guild.id)
-                level_user = leveling.user_data(level_config, member.id)
-                stats = leveling.get_message_stats(level_user)
-                current_level = leveling.calculate_level(int(level_user.get("xp", 0)))[0]
-                checks = (
-                    ("required_level", current_level, "level"),
-                    ("required_daily_messages", int(stats.get("today", 0)), "messages in the last 24 hours"),
-                    ("required_weekly_messages", int(stats.get("week", 0)), "messages in the last 7 days"),
-                    ("required_monthly_messages", int(stats.get("month", 0)), "messages in the last 30 days"),
-                    ("required_total_messages", int(stats.get("all", level_user.get("messages", 0))), "total messages"),
+                level_keys = (
+                    "required_level", "required_daily_messages", "required_weekly_messages",
+                    "required_monthly_messages", "required_total_messages",
                 )
-                for key, actual, label in checks:
-                    required = int(requirements.get(key, 0) or 0)
-                    if required > actual:
-                        await interaction.response.send_message(
-                            f"You need at least **{required} {label}** to enter. Your current count is **{actual}**.",
-                            ephemeral=True,
-                        )
-                        return
+                if not any(int(requirements.get(key, 0) or 0) > 0 for key in level_keys):
+                    level_config = None
+                else:
+                    level_config = leveling.guild_config(interaction.guild.id)
+                if level_config is not None:
+                    level_user = leveling.user_data(level_config, member.id)
+                    stats = leveling.get_message_stats(level_user)
+                    current_level = leveling.calculate_level(int(level_user.get("xp", 0)))[0]
+                    checks = (
+                        ("required_level", current_level, "level"),
+                        ("required_daily_messages", int(stats.get("today", 0)), "messages in the last 24 hours"),
+                        ("required_weekly_messages", int(stats.get("week", 0)), "messages in the last 7 days"),
+                        ("required_monthly_messages", int(stats.get("month", 0)), "messages in the last 30 days"),
+                        ("required_total_messages", int(stats.get("all", level_user.get("messages", 0))), "total messages"),
+                    )
+                    for key, actual, label in checks:
+                        required = int(requirements.get(key, 0) or 0)
+                        if required > actual:
+                            await interaction.followup.send(
+                                f"You need at least **{required} {label}** to enter. Your current count is **{actual}**.",
+                                ephemeral=True,
+                            )
+                            return
             except Exception:
                 log.exception("Could not verify giveaway leveling/message requirements")
                 if not interaction.response.is_done():
-                    await interaction.response.send_message(
+                    await interaction.followup.send(
                         "I couldn't verify giveaway requirements right now. Please try again shortly.",
                         ephemeral=True,
                     )
@@ -602,7 +614,7 @@ class GiveawayCog(commands.Cog):
                 interaction.user.id,
             )
             if existing:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "You're already entered in this giveaway. Good luck! 🍀",
                     ephemeral=True,
                 )
@@ -610,7 +622,7 @@ class GiveawayCog(commands.Cog):
 
             await db.join_giveaway(giveaway_id, interaction.user.id)
             count = await self._entry_count(giveaway_id)
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"🎉 You're entered in **{discord.utils.escape_markdown(str(_row_value(row, 'prize', 'this giveaway')))}**! "
                 f"Current entries: **{count}**.",
                 ephemeral=True,
@@ -618,11 +630,10 @@ class GiveawayCog(commands.Cog):
             await self._edit_giveaway_message(row, status="active")
         except Exception:
             log.exception("Database error while registering giveaway entry")
-            if not interaction.response.is_done():
-                await interaction.response.send_message(
-                    "I couldn't save your entry. Please try again in a moment.",
-                    ephemeral=True,
-                )
+            await interaction.followup.send(
+                "I couldn't save your entry. Please try again in a moment.",
+                ephemeral=True,
+            )
 
     @tasks.loop(seconds=20)
     async def expiry_worker(self):
@@ -757,8 +768,8 @@ class GiveawayCog(commands.Cog):
                         message = (
                             f"🎉 **Giveaway ended!** 🎁 **{discord.utils.escape_markdown(str(prize))}**\n"
                             f"🏆 **Winner(s):** {winner_text}\n"
-                            f"🆔 ID: \`{giveaway_id}\` • Hosted by <@{int(_row_value(updated, 'host_id', 0))}>\n"
-                            f"Staff reroll: \`/giveaway reroll\` • ID: \`{giveaway_id}\`"
+                            f"🆔 ID: {giveaway_id} • Hosted by <@{int(_row_value(updated, 'host_id', 0))}>\n"
+                            f"Staff reroll: \`/giveaway reroll\` • ID: {giveaway_id}"
                         )
                     else:
                         message = (
@@ -1221,7 +1232,7 @@ class GiveawayCog(commands.Cog):
                     f"👤 **Hosted by:** <@{host_id}>\n"
                     f"🏆 **New winner(s):** {new_mentions}\n"
                     f"🎊 **All winner(s):** {all_mentions}\n"
-                    f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
+                    f"🆔 **Giveaway ID:** {giveaway_id}"
                 ),
                 color=GOLD,
             )
