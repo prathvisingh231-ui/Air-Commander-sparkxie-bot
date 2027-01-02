@@ -1310,7 +1310,7 @@ async def _giveaway_template_autocomplete(interaction: discord.Interaction, curr
         return []
 
 for _command_name, _option_name in (
-    ("giveaway_create", "template"),
+    ("giveaway_create", "use_template"),
     ("giveaway_template_edit", "name"),
     ("giveaway_template_delete", "name"),
 ):
