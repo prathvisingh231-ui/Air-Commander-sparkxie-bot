@@ -583,10 +583,10 @@ class GiveawayCog(commands.Cog):
                     continue
 
             role_ids = {role.id for role in member.roles}
-            if required_role_id and int(required_role_id) not in role_ids:
-                continue
-
-            if required_role_id and int(required_role_id) not in role_ids:
+            required_role_ids = {int(x) for x in requirements.get("required_role_ids", [])}
+            if not required_role_ids and required_role_id:
+                required_role_ids.add(int(required_role_id))
+            if not required_role_ids.issubset(role_ids):
                 continue
             role_weights = [weight for role_id, weight in extra_entries_map.items() if role_id in role_ids]
             if bonus_role_id and int(bonus_role_id) in role_ids:
@@ -815,27 +815,27 @@ class GiveawayCog(commands.Cog):
         try:
             def parse_duration(value):
                 value = str(value).strip().lower()
-                match = re.fullmatch(r"(\\d+)(m|h|d|w)", value)
+                match = re.fullmatch(r"(\d+)(m|h|d|w)", value)
                 if match:
                     amount, unit = int(match.group(1)), match.group(2)
                     seconds = amount * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[unit]
                     if 60 <= seconds <= 30 * 86400:
                         return _utcnow() + timedelta(seconds=seconds)
-                match = re.fullmatch(r"<t:(\\d{9,12})(?::[tTdDfFR])?>", value)
+                match = re.fullmatch(r"<t:(\d{9,12})(?::[tTdDfFR])?>", value)
                 if match:
                     target = datetime.fromtimestamp(int(match.group(1)), timezone.utc)
                     if _utcnow() < target <= _utcnow() + timedelta(days=30):
                         return target
                 raise ValueError("Duration must be 1m, 2h, 1d, 1w or a future Discord timestamp within 30 days.")
             ends_at = parse_duration(duration)
-            claim_match = re.fullmatch(r"(\\d+)(m|h|d)", str(claim_time).strip().lower())
+            claim_match = re.fullmatch(r"(\d+)(m|h|d)", str(claim_time).strip().lower())
             if not claim_match or not 1 <= int(claim_match.group(1)) <= 30:
                 raise ValueError("Claim time must be 1m–30d, e.g. 24h.")
             claim_seconds = int(claim_match.group(1)) * {"m": 60, "h": 3600, "d": 86400}[claim_match.group(2)]
 
             def parse_ids(value):
                 ids = []
-                for token in re.findall(r"\\d{15,22}", str(value or "")):
+                for token in re.findall(r"\d{15,22}", str(value or "")):
                     if int(token) not in ids:
                         ids.append(int(token))
                 return ids
