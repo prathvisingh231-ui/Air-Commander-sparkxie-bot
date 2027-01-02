@@ -1009,7 +1009,7 @@ class GiveawayCog(commands.Cog):
         await ctx.send(embed=embed)
 
 
-async def _giveaway_id_autocomplete(self, interaction: discord.Interaction, current: str):
+async def _giveaway_id_autocomplete(interaction: discord.Interaction, current: str):
     """Suggest giveaways belonging only to the current server."""
     if not interaction.guild:
         return []
@@ -1041,11 +1041,13 @@ for _name in ("giveaway_end", "giveaway_reroll", "giveaway_cancel", "giveaway_en
         _slash.autocomplete("giveaway_id")(_giveaway_id_autocomplete)
 
 
-async def _giveaway_template_autocomplete(self, interaction: discord.Interaction, current: str):
+async def _giveaway_template_autocomplete(interaction: discord.Interaction, current: str):
     if not interaction.guild:
         return []
     try:
-        templates = await self._get_templates(interaction.guild.id)
+        templates = await db.get_guild_data(int(interaction.guild.id), "giveaway_templates", {})
+        if not isinstance(templates, dict):
+            templates = {}
         query = (current or "").casefold()
         return [
             app_commands.Choice(name=str(name)[:100], value=str(name)[:100])
