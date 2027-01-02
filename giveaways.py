@@ -42,6 +42,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import db
+import leveling
 
 log = logging.getLogger("aircommander.giveaways")
 
@@ -478,14 +479,25 @@ class GiveawayCog(commands.Cog):
                 # Discord.py does not expose a portable per-member server-tag check on all supported API versions.
                 await interaction.response.send_message("This giveaway requires a server tag, but Discord does not expose a verifiable tag status to this bot version. Please contact the giveaway host.", ephemeral=True)
                 return
-            # Level/message-count thresholds are saved with the giveaway; they require the
-            # server's configured leveling/message analytics provider to verify at entry time.
-            if any(int(requirements.get(key, 0) or 0) > 0 for key in (
-                "required_level", "required_daily_messages", "required_weekly_messages",
-                "required_monthly_messages", "required_total_messages"
-            )):
-                await interaction.response.send_message("This giveaway has level/message requirements that are not connected to a verifiable stats provider yet. Please contact the giveaway host.", ephemeral=True)
-                return
+            level_config = leveling.guild_config(interaction.guild.id)
+            level_user = leveling.user_data(level_config, member.id)
+            stats = leveling.get_message_stats(level_user)
+            current_level = leveling.calculate_level(int(level_user.get("xp", 0)))[0]
+            checks = (
+                ("required_level", current_level, "level"),
+                ("required_daily_messages", int(stats.get("today", 0)), "messages in the last 24 hours"),
+                ("required_weekly_messages", int(stats.get("week", 0)), "messages in the last 7 days"),
+                ("required_monthly_messages", int(stats.get("month", 0)), "messages in the last 30 days"),
+                ("required_total_messages", int(stats.get("all", level_user.get("messages", 0))), "total messages"),
+            )
+            for key, actual, label in checks:
+                required = int(requirements.get(key, 0) or 0)
+                if required > actual:
+                    await interaction.response.send_message(
+                        f"You need at least **{required} {label}** to enter. Your current count is **{actual}**.",
+                        ephemeral=True,
+                    )
+                    return
 
         try:
             existing = await db.db_fetchval(
@@ -545,6 +557,7 @@ class GiveawayCog(commands.Cog):
         required_role_id = requirements.get("required_role_id")
         bonus_role_id = requirements.get("bonus_role_id")
         bonus_entries = max(1, min(100, int(requirements.get("bonus_entries", 1))))
+        extra_entries_map = {int(k): max(1, min(100, int(v))) for k, v in requirements.get("extra_entries", {}).items()}
         excluded = {int(uid) for uid in (exclude_ids or [])}
 
         entries = await db.get_giveaway_entries(giveaway_id)
@@ -573,7 +586,12 @@ class GiveawayCog(commands.Cog):
             if required_role_id and int(required_role_id) not in role_ids:
                 continue
 
-            weight = bonus_entries if bonus_role_id and int(bonus_role_id) in role_ids else 1
+            if required_role_id and int(required_role_id) not in role_ids:
+                continue
+            role_weights = [weight for role_id, weight in extra_entries_map.items() if role_id in role_ids]
+            if bonus_role_id and int(bonus_role_id) in role_ids:
+                role_weights.append(bonus_entries)
+            weight = max(role_weights) if role_weights else 1
             weighted_pool.extend([user_id] * weight)
 
         if not weighted_pool:
