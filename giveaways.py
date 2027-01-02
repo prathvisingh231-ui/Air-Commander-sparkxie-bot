@@ -598,7 +598,11 @@ class GiveawayCog(commands.Cog):
             required_role_ids = {int(x) for x in requirements.get("required_role_ids", [])}
             if not required_role_ids and required_role_id:
                 required_role_ids.add(int(required_role_id))
-            if not required_role_ids.issubset(role_ids):
+            bypass_role_ids = {int(x) for x in requirements.get("requirement_bypass_role_ids", [])}
+            has_bypass = bool(role_ids.intersection(bypass_role_ids) or member.guild_permissions.administrator)
+            if not has_bypass and not required_role_ids.issubset(role_ids):
+                continue
+            if int(requirements.get("required_server_boosts", 0) or 0) > 0 and member.premium_since is None:
                 continue
             role_weights = [weight for role_id, weight in extra_entries_map.items() if role_id in role_ids]
             if bonus_role_id and int(bonus_role_id) in role_ids:
