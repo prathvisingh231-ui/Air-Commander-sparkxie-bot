@@ -191,10 +191,10 @@ def giveaway_embed(
         except (TypeError, ValueError):
             pass
     if requirements.get("other_options"):
-        description += f"\\n\\nℹ️ **Additional info:** {discord.utils.escape_markdown(str(requirements['other_options']))[:1000]}"
+        description += f"\n\nℹ️ **Additional info:** {discord.utils.escape_markdown(str(requirements['other_options']))[:1000]}"
     for role_id in requirements.get("required_role_ids", []):
         if not requirements.get("required_role_id") or int(role_id) != int(requirements.get("required_role_id")):
-            description += f"\\n🔒 **Also required:** <@&{int(role_id)}>"
+            description += f"\n🔒 **Also required:** <@&{int(role_id)}>"
     embed = discord.Embed(title=title, description=description, color=color)
     embed.set_footer(
         text=f"{BRAND} • ID: {giveaway_id if giveaway_id is not None else 'pending'}"
@@ -336,8 +336,6 @@ class GiveawayCog(commands.Cog):
                     f"**Giveaway ID:** `{giveaway_id}`\n\n"
                     f"**Winner(s):** {', '.join(f'<@{uid}>' for uid in winner_list)}\n\n"
                     f"{'This is a reroll result.' if reroll else 'The giveaway has ended.'}\n\n"
-                    f"To request a reroll, contact a server manager and use:\n"
-                    f"`/giveaway reroll giveaway_id:{giveaway_id}`"
                     f"{custom_section}"
                 ),
                 color=GOLD,
@@ -769,7 +767,7 @@ class GiveawayCog(commands.Cog):
                         )
                     claim_seconds = int(requirements.get("claim_time_seconds", 86400) or 86400)
                     if winners:
-                        message += f"\\n⏳ Claim window: {max(1, claim_seconds // 3600)} hour(s). Contact the host if you need help."
+                        message += f"\n⏳ Claim window: {max(1, claim_seconds // 3600)} hour(s). Contact the host if you need help."
                     try:
                         await channel.send(message)
                     except (discord.Forbidden, discord.HTTPException):
@@ -1182,50 +1180,61 @@ class GiveawayCog(commands.Cog):
     ):
         if not await self._require_manager(ctx):
             return
-        row = await self._fetch_giveaway(giveaway_id)
-        if not row or int(_row_value(row, "guild_id", 0)) != ctx.guild.id:
-            await ctx.send("❌ I couldn't find that giveaway in this server.")
-            return
-        if _row_value(row, "status", "active") != "ended":
-            await ctx.send("You can only reroll an **ended** giveaway.")
-            return
-        old_winners = [int(uid) for uid in _json_list(_row_value(row, "winners", []))]
-        original_count = int(_row_value(row, "winner_count", 1))
-        # Respect requested reroll count, while never exceeding the original count.
-        row_dict = dict(row)
-        row_dict["winner_count"] = min(int(winners), original_count)
-        new_winners = await self._pick_winners(row_dict, exclude_ids=old_winners)
-        if not new_winners:
-            await ctx.send("No additional eligible entrants are available for a reroll.")
-            return
-        all_winners = old_winners + new_winners
-        await db.db_execute(
-            "UPDATE giveaways SET winners=$2::jsonb WHERE id=$1",
-            int(giveaway_id),
-            json.dumps(all_winners),
-        )
-        updated = await self._fetch_giveaway(giveaway_id) or row
-        await self._edit_giveaway_message(updated, status="ended", winners=all_winners)
-
-        prize = str(_row_value(updated, "prize", "Giveaway"))
-        host_id = int(_row_value(updated, "host_id", 0))
-        new_mentions = ", ".join(f"<@{uid}>" for uid in new_winners)
-        all_mentions = ", ".join(f"<@{uid}>" for uid in all_winners)
-        reroll_embed = discord.Embed(
-            title="🎉 New Giveaway Winner!",
-            description=(
-                f"🎁 **{discord.utils.escape_markdown(prize)}**\n"
-                f"👤 **Hosted by:** <@{host_id}>\n"
-                f"🏆 **New winner(s):** {new_mentions}\n"
-                f"🎊 **All winner(s):** {all_mentions}\n"
-                f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
-            ),
-            color=GOLD,
-        )
-        reroll_embed.set_footer(text=f"{BRAND} • ID: {giveaway_id}")
-        await ctx.send(embed=reroll_embed)
-        for user_id in all_winners:
-            await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=(int(user_id) in new_winners))
+        try:
+            await ctx.defer()
+        except (discord.HTTPException, AttributeError):
+            pass
+        try:
+            row = await self._fetch_giveaway(giveaway_id)
+            if not row or int(_row_value(row, "guild_id", 0)) != ctx.guild.id:
+                await ctx.send("❌ I couldn't find that giveaway in this server.")
+                return
+            if _row_value(row, "status", "active") != "ended":
+                await ctx.send("You can only reroll an **ended** giveaway.")
+                return
+            old_winners = [int(uid) for uid in _json_list(_row_value(row, "winners", []))]
+            original_count = int(_row_value(row, "winner_count", 1))
+            # Respect requested reroll count, while never exceeding the original count.
+            row_dict = dict(row)
+            row_dict["winner_count"] = min(int(winners), original_count)
+            new_winners = await self._pick_winners(row_dict, exclude_ids=old_winners)
+            if not new_winners:
+                await ctx.send("No additional eligible entrants are available for a reroll.")
+                return
+            all_winners = old_winners + new_winners
+            await db.db_execute(
+                "UPDATE giveaways SET winners=$2::jsonb WHERE id=$1",
+                int(giveaway_id),
+                json.dumps(all_winners),
+            )
+            updated = await self._fetch_giveaway(giveaway_id) or row
+            await self._edit_giveaway_message(updated, status="ended", winners=all_winners)
+    
+            prize = str(_row_value(updated, "prize", "Giveaway"))
+            host_id = int(_row_value(updated, "host_id", 0))
+            new_mentions = ", ".join(f"<@{uid}>" for uid in new_winners)
+            all_mentions = ", ".join(f"<@{uid}>" for uid in all_winners)
+            reroll_embed = discord.Embed(
+                title="🎉 New Giveaway Winner!",
+                description=(
+                    f"🎁 **{discord.utils.escape_markdown(prize)}**\n"
+                    f"👤 **Hosted by:** <@{host_id}>\n"
+                    f"🏆 **New winner(s):** {new_mentions}\n"
+                    f"🎊 **All winner(s):** {all_mentions}\n"
+                    f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
+                ),
+                color=GOLD,
+            )
+            reroll_embed.set_footer(text=f"{BRAND} • ID: {giveaway_id}")
+            await ctx.send(embed=reroll_embed)
+            for user_id in all_winners:
+                await self._send_winner_dm(updated, int(user_id), all_winners=all_winners, reroll=(int(user_id) in new_winners))
+        except Exception:
+            log.exception("Giveaway reroll failed for ID %s", giveaway_id)
+            try:
+                await ctx.send("❌ Reroll failed. Please check the bot logs and try again.")
+            except (discord.HTTPException, AttributeError):
+                pass
 
     @giveaway.command(name="cancel", description="Cancel an active giveaway without drawing")
     @app_commands.describe(giveaway_id="ID shown in the giveaway embed")
