@@ -5572,6 +5572,28 @@ async def _air_autoresponder_slash_remove(interaction: discord.Interaction, trig
     await interaction.response.send_message(f"Removed: {removed.get('trigger', trigger)}", ephemeral=True)
 
 
+async def _air_autoresponder_trigger_autocomplete(interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    try:
+        rules = _air_autoresponder_rules(interaction.guild.id).get("rules", {})
+        query = (current or "").casefold()
+        return [
+            app_commands.Choice(
+                name=str(rule.get("trigger", key))[:100],
+                value=str(rule.get("trigger", key))[:100],
+            )
+            for key, rule in rules.items()
+            if query in str(rule.get("trigger", key)).casefold()
+        ][:25]
+    except Exception:
+        return []
+
+_air_autoresponder_slash.get_command("remove").autocomplete("trigger")(
+    _air_autoresponder_trigger_autocomplete
+)
+
+
 @_air_autoresponder_slash.command(name="list", description="List autoresponder rules")
 async def _air_autoresponder_slash_list(interaction: discord.Interaction):
     if not interaction.guild:
