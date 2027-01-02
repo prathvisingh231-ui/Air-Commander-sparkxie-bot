@@ -330,10 +330,10 @@ class GiveawayCog(commands.Cog):
             embed = discord.Embed(
                 title="🎉 You won a giveaway!",
                 description=(
-                    f"Congratulations <@{int(user_id)}>! You won **{discord.utils.escape_markdown(prize)}**.\\n\\n"
-                    f"🎁 **Hosted by:** <@{host_id}>\\n"
-                    f"🌐 **Server:** {guild.name if guild else 'Discord server'}\\n"
-                    f"🆔 **Giveaway ID:** \`{giveaway_id}\`"
+                    f"Congratulations <@{int(user_id)}>! You won **{discord.utils.escape_markdown(prize)}**.\n\n"
+                    f"🎁 **Hosted by:** <@{host_id}>\n"
+                    f"🌐 **Server:** {guild.name if guild else 'Discord server'}\n"
+                    f"🆔 **Giveaway ID:** `{giveaway_id}`"
                     f"{custom_section}"
                 ),
                 color=GOLD,
@@ -766,7 +766,7 @@ class GiveawayCog(commands.Cog):
                             f"🎉 **Giveaway ended!** 🎁 **{discord.utils.escape_markdown(str(prize))}**\n"
                             f"🏆 **Winner(s):** {winner_text}\n"
                             f"🆔 ID: {giveaway_id} • Hosted by <@{int(_row_value(updated, 'host_id', 0))}>\n"
-                            f"Staff reroll: \`/giveaway reroll\` • ID: {giveaway_id}"
+                            f"Staff reroll: `/giveaway reroll` • ID: {giveaway_id}"
                         )
                     else:
                         message = (
