@@ -4169,6 +4169,62 @@ class TicketControlView(
 
 
 # ============================================================
+# DYNAMIC SLASH-COMMAND AUTOCOMPLETE
+# ============================================================
+
+async def _ticket_panel_autocomplete(interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    try:
+        data = load_data()
+        gd = ensure_guild(data, interaction.guild.id)
+        panels = gd.get("panels", {})
+        candidates = {"default": "Default / Support"}
+        for key, item in panels.items():
+            candidates[str(key)] = str(item.get("name", key))
+        query = (current or "").casefold()
+        return [
+            app_commands.Choice(name=f"{label} ({key})"[:100], value=key)
+            for key, label in candidates.items()
+            if query in key.casefold() or query in label.casefold()
+        ][:25]
+    except Exception:
+        return []
+
+async def _ticket_category_autocomplete(interaction: discord.Interaction, current: str):
+    if not interaction.guild:
+        return []
+    try:
+        data = load_data()
+        gd = ensure_guild(data, interaction.guild.id)
+        candidates = {}
+        for key, item in gd.get("categories", {}).items():
+            candidates[str(key)] = str(item.get("name", key))
+        for panel in gd.get("panels", {}).values():
+            for key, item in panel.get("categories", {}).items():
+                candidates.setdefault(str(key), str(item.get("name", key)))
+        query = (current or "").casefold()
+        return [
+            app_commands.Choice(name=f"{label} ({key})"[:100], value=key)
+            for key, label in candidates.items()
+            if query in key.casefold() or query in label.casefold()
+        ][:25]
+    except Exception:
+        return []
+
+# Register autocomplete on the actual command objects so every matching
+# slash-command option gets Discord's native suggestion dropdown.
+for _command_name in ("edit", "send", "config", "delete"):
+    _command = TicketSystem.panel.get_command(_command_name)
+    if _command:
+        _command.autocomplete("name")(_ticket_panel_autocomplete)
+for _command_name in ("edit", "remove"):
+    _command = TicketSystem.category.get_command(_command_name)
+    if _command:
+        _option_name = "category_key"
+        _command.autocomplete(_option_name)(_ticket_category_autocomplete)
+
+# ============================================================
 # ONE AND ONLY SETUP
 # ============================================================
 
