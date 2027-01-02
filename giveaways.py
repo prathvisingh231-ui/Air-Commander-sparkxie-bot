@@ -644,39 +644,66 @@ class GiveawayCog(commands.Cog):
         embed.set_footer(text=BRAND)
         await ctx.send(embed=embed)
 
-    @giveaway.command(name="create", description="Create a database-backed giveaway")
+    @giveaway.command(name="create", description="Create an advanced giveaway")
     @app_commands.describe(
-        prize="Prize being given away",
-        duration_hours="Duration in hours (1–720)",
-        winners="Number of winners (1–20)",
-        required_role="Optional role members must have to enter",
-        bonus_role="Optional role that receives extra draw entries",
-        bonus_entries="Ticket weight for the bonus role (1–100; 1 means no bonus)",
-        channel="Channel where the giveaway will be posted",
-        template="Optional saved template name to apply defaults",
-        image_url="Optional image URL (HTTPS)",
-        thumbnail_url="Optional thumbnail URL (HTTPS)",
-        image_attachment="Optional image upload from your device/gallery",
-        thumbnail_attachment="Optional thumbnail upload from your device/gallery",
+        prize="Prize for the giveaway",
+        duration="Duration: 1h, 2d, 12h or Discord timestamp <t:...:R>",
+        winners="Number of winners (1–25)",
+        required_roles="Role mentions or IDs, comma-separated; all are required",
+        required_server_boosts="Minimum server boosts required",
+        require_server_tag="Require the member to use this server's tag (where supported)",
+        required_level="Minimum Air Commander level required",
+        required_daily_messages="Minimum messages today",
+        required_weekly_messages="Minimum messages this week",
+        required_monthly_messages="Minimum messages this month",
+        required_total_messages="Minimum total messages",
+        requirement_bypass_roles="Roles allowed to bypass all entry requirements",
+        color="Active embed color as hex, e.g. #5865F2",
+        end_color="Ended embed color as hex, e.g. #2ECC71",
+        other_options="Optional extra notes/settings to show in the giveaway",
+        use_template="Saved giveaway template name",
+        channel="Channel where giveaway will be posted",
+        host="Member shown as the giveaway host",
+        extra_entries="Role bonus entries, e.g. @VIP:2, @Booster:3",
+        giveaway_create_message="Message sent after the giveaway is created",
+        giveaway_winner_roles="Role mentions or IDs granted to winners, comma-separated",
+        claim_time="Winner claim window, e.g. 24h or 2d",
+        giveaway_winners_dm_message="DM sent to winners (use {prize}, {server}, {giveaway_id})",
+        image="Optional image URL (HTTPS)",
+        thumbnail="Optional thumbnail URL (HTTPS)",
     )
     async def giveaway_create(
         self,
         ctx: commands.Context,
         prize: str = "Giveaway",
-        duration_hours: app_commands.Range[int, 1, 720] = 24,
+        duration: str = "24h",
         winners: app_commands.Range[int, 1, 25] = 1,
-        required_role: Optional[discord.Role] = None,
-        bonus_role: Optional[discord.Role] = None,
-        bonus_entries: app_commands.Range[int, 1, 100] = 2,
+        required_roles: Optional[str] = None,
+        required_server_boosts: app_commands.Range[int, 0, 1000] = 0,
+        require_server_tag: bool = False,
+        required_level: app_commands.Range[int, 0, 200] = 0,
+        required_daily_messages: app_commands.Range[int, 0, 1000000] = 0,
+        required_weekly_messages: app_commands.Range[int, 0, 1000000] = 0,
+        required_monthly_messages: app_commands.Range[int, 0, 1000000] = 0,
+        required_total_messages: app_commands.Range[int, 0, 100000000] = 0,
+        requirement_bypass_roles: Optional[str] = None,
+        color: str = "#5865F2",
+        end_color: str = "#2ECC71",
+        other_options: Optional[str] = None,
+        use_template: Optional[str] = None,
         channel: Optional[discord.TextChannel] = None,
-        image_url: Optional[str] = None,
-        thumbnail_url: Optional[str] = None,
-        image_attachment: Optional[discord.Attachment] = None,
-        thumbnail_attachment: Optional[discord.Attachment] = None,
-        template: Optional[str] = None,
+        host: Optional[discord.Member] = None,
+        extra_entries: Optional[str] = None,
+        giveaway_create_message: Optional[str] = None,
+        giveaway_winner_roles: Optional[str] = None,
+        claim_time: str = "24h",
+        giveaway_winners_dm_message: Optional[str] = None,
+        image: Optional[str] = None,
+        thumbnail: Optional[str] = None,
     ):
         if not await self._require_manager(ctx):
             return
+        template = use_template
         if template and ctx.guild:
             try:
                 saved_templates = await self._get_templates(ctx.guild.id)
@@ -684,74 +711,24 @@ class GiveawayCog(commands.Cog):
             except Exception:
                 saved = None
             if not saved:
-                await ctx.send("Template not found. Use ,giveaway template list.")
+                await ctx.send("Template not found. Use /template list.")
                 return
-            if not required_role and saved.get("required_role_id"):
-                required_role = ctx.guild.get_role(int(saved["required_role_id"]))
-            if not bonus_role and saved.get("bonus_role_id"):
-                bonus_role = ctx.guild.get_role(int(saved["bonus_role_id"]))
-            if bonus_entries == 2 and saved.get("bonus_entries"):
-                bonus_entries = int(saved["bonus_entries"])
-            if not image_url and not image_attachment:
-                image_url = saved.get("image_url")
-            if not thumbnail_url and not thumbnail_attachment:
-                thumbnail_url = saved.get("thumbnail_url")
+            required_roles = required_roles or (f"<@&{saved['required_role_id']}>" if saved.get("required_role_id") else None)
+            extra_entries = extra_entries or (f"<@&{saved['bonus_role_id']}>:{saved.get('bonus_entries', 2)}" if saved.get("bonus_role_id") else None)
+            image = image or saved.get("image_url")
+            thumbnail = thumbnail or saved.get("thumbnail_url")
             if prize == "Giveaway" and saved.get("prize"):
                 prize = saved["prize"]
             if int(winners) == 1 and saved.get("winners"):
                 winners = int(saved["winners"])
-            if int(duration_hours) == 24 and saved.get("duration_hours"):
-                duration_hours = int(saved["duration_hours"])
-
-        prize = prize.strip()
-        if not prize or len(prize) > 200:
-            await ctx.send("Prize must be between 1 and 200 characters.")
-            return
-        if bonus_role and int(bonus_entries) < 2:
-            await ctx.send("Set bonus entries to at least **2** to give that role a bonus.")
-            return
-
-        target_channel = channel or ctx.channel
-        if not isinstance(target_channel, (discord.TextChannel, discord.Thread)):
-            await ctx.send("Please select a text channel for the giveaway.")
-            return
-
-        def valid_image_url(value: Optional[str]) -> Optional[str]:
-            if not value:
-                return None
-            value = value.strip()
-            if not value.startswith(("https://", "http://")) or len(value) > 1000:
-                raise ValueError("Image and thumbnail links must be valid HTTP(S) URLs.")
-            return value
-
-        try:
-            # A file uploaded from the Discord attachment/gallery picker takes
-            # precedence over a pasted URL. Discord CDN URLs remain usable later.
-            final_image_url = (
-                str(image_attachment.url) if image_attachment else valid_image_url(image_url)
-            )
-            final_thumbnail_url = (
-                str(thumbnail_attachment.url)
-                if thumbnail_attachment else valid_image_url(thumbnail_url)
-            )
-        except ValueError as exc:
-            await ctx.send(f"❌ {exc}")
-            return
-
-        ends_at = _utcnow() + timedelta(hours=int(duration_hours))
-        requirements = {
-            "required_role_id": required_role.id if required_role else None,
-            "bonus_role_id": bonus_role.id if bonus_role else None,
-            "bonus_entries": int(bonus_entries),
-            "image_url": final_image_url,
-            "thumbnail_url": final_thumbnail_url,
-        }
+            if duration == "24h" and saved.get("duration_hours"):
+                duration = f"{int(saved['duration_hours'])}h"
 
         # Send the visible message first to get its message_id, then persist
         # its identifiers and settings in PostgreSQL.
         preview = giveaway_embed(
             prize=prize,
-            host_id=ctx.author.id,
+            host_id=host_member.id,
             winner_count=int(winners),
             ends_at=ends_at,
             entries=0,
@@ -767,7 +744,7 @@ class GiveawayCog(commands.Cog):
                 guild_id=ctx.guild.id,
                 channel_id=target_channel.id,
                 message_id=message.id,
-                host_id=ctx.author.id,
+                host_id=host_member.id,
                 prize=prize,
                 winner_count=int(winners),
                 ends_at=ends_at,
@@ -778,7 +755,7 @@ class GiveawayCog(commands.Cog):
             giveaway_id = int(_row_value(row, "id", 0))
             embed = giveaway_embed(
                 prize=prize,
-                host_id=ctx.author.id,
+                host_id=host_member.id,
                 winner_count=int(winners),
                 ends_at=ends_at,
                 entries=0,
@@ -788,7 +765,9 @@ class GiveawayCog(commands.Cog):
                 thumbnail_url=final_thumbnail_url,
             )
             await message.edit(embed=embed, view=GiveawayView(self))
-            await ctx.send(f"✅ Giveaway created! ID: `{giveaway_id}` • Ends {_timestamp(ends_at)}")
+            create_text = requirements.get("create_message") or "✅ Giveaway created! ID: `{giveaway_id}` • Ends {ends_at}"
+            create_text = create_text.replace("{giveaway_id}", str(giveaway_id)).replace("{prize}", prize).replace("{ends_at}", _timestamp(ends_at))
+            await ctx.send(create_text)
         except Exception:
             log.exception("Could not save new giveaway to PostgreSQL")
             try:
