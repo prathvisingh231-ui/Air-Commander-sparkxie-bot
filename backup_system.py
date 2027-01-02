@@ -454,6 +454,28 @@ def setup(bot):
             print(f"[Backup] Restore failed for guild {interaction.guild.id}: {type(exc).__name__}: {exc}", flush=True)
             await interaction.followup.send(f"Restore failed: {type(exc).__name__}: {str(exc)[:350]}", ephemeral=True)
 
+    async def backup_id_autocomplete(interaction: discord.Interaction, current: str):
+        if not interaction.guild:
+            return []
+        try:
+            available = {p.stem for p in _local_backups(interaction.guild.id)}
+            for item in await _stored_backups(interaction.guild.id):
+                available.add(str(item.get("backup_id", "")))
+            query = (current or "").casefold()
+            return [
+                app_commands.Choice(name=backup_id[:100], value=backup_id)
+                for backup_id in sorted(available, reverse=True)
+                if backup_id and query in backup_id.casefold()
+                and BACKUP_ID_RE.fullmatch(backup_id)
+                and backup_id.split("-")[1] == str(interaction.guild.id)
+            ][:25]
+        except Exception as exc:
+            print(f"[Backup] Autocomplete failed: {type(exc).__name__}: {exc}", flush=True)
+            return []
+
+    # Show this server's actual saved backup IDs while the owner types.
+    group.get_command("restore").autocomplete("backup_id")(backup_id_autocomplete)
+
     # Publish slash commands before registering prefix commands. This ensures
     # /backup remains available even if an old duplicate prefix command exists.
     existing = bot.tree.get_command("backup")
