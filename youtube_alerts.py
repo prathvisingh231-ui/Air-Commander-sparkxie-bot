@@ -744,6 +744,26 @@ def setup_slash_commands(bot: commands.Bot):
             ephemeral=True,
         )
 
+    async def youtube_channel_autocomplete(interaction: discord.Interaction, current: str):
+        if not interaction.guild:
+            return []
+        try:
+            channels = guild_data(interaction.guild.id).get("channels", {})
+            query = (current or "").casefold()
+            return [
+                app_commands.Choice(
+                    name=f"{info.get('name', 'Unknown')} ({channel_id})"[:100],
+                    value=str(channel_id),
+                )
+                for channel_id, info in channels.items()
+                if query in str(channel_id).casefold()
+                or query in str(info.get("name", "")).casefold()
+            ][:25]
+        except Exception:
+            return []
+
+    slash_remove.autocomplete("channel_id")(youtube_channel_autocomplete)
+
     @youtube.command(name="list", description="Show tracked YouTube channels")
     async def slash_list(interaction: discord.Interaction):
         cfg = guild_data(interaction.guild.id)
